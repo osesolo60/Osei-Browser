@@ -24,7 +24,11 @@ class OseiBrowserApplication : Application() {
         isPrivateProcess = processName.endsWith(PrivateBrowsingPolicy.PRIVATE_PROCESS_SUFFIX)
 
         // MUST execute before any WebView or CookieManager instance is created in this process.
-        if (isPrivateProcess && PrivateBrowsingPolicy.isProcessIsolationSupported(Build.VERSION.SDK_INT)) {
+        if (
+            isPrivateProcess &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            PrivateBrowsingPolicy.isProcessIsolationSupported(Build.VERSION.SDK_INT)
+        ) {
             WebView.setDataDirectorySuffix(PrivateBrowsingPolicy.PRIVATE_DATA_DIR_SUFFIX)
         }
 
