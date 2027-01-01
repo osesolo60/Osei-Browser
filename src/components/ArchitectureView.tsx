@@ -3,19 +3,19 @@ const ARCHITECTURE_LAYERS = [
     name: 'ui · components · navigation · settings',
     role: 'Jetpack Compose & Material 3 presentation layer',
     detail:
-      'HomeScreen, BrowserScreen, TabsScreen, BookmarksScreen, HistoryScreen, DownloadsScreen, and SettingsScreen wired with Navigation Compose and Light/Dark/Incognito themes.',
+      'HomeScreen, BrowserScreen (Find in Page, Share, Copy Link, Print/PDF), TabsScreen, BookmarksScreen, HistoryScreen, DownloadsScreen, SitePermissionsScreen, and SettingsScreen with editable homepage/download folder dialogs.',
   },
   {
     name: 'browser',
     role: 'BrowserViewModel, BrowserTabManager & OseiWebViewFactory',
     detail:
-      'Separates StateFlow tab state and WebView lifecycle callbacks from Compose screens. Handles normal vs private tab isolation and clears session cookies/storage when the last private tab closes.',
+      'Manages StateFlow tab state, token-guarded redirects (preventing Google/YouTube reload loops), target="_blank" new-tab creation via onCreateWindow, SPA history updates (doUpdateVisitedHistory), HTML5 fullscreen video with landscape rotation, BackHandler navigation, normal-only tab persistence/recovery, and API 28+ process-isolated private browsing.',
   },
   {
     name: 'security',
-    role: 'UrlValidator & SecurityManager',
+    role: 'LinkNavigationPolicy, PrivateBrowsingPolicy, UrlValidator, TrackerBlocker & SecurityManager',
     detail:
-      'Allowlists only HTTPS/HTTP inside WebView, blocks javascript:/file:/data:/content:/intent: schemes, enforces fail-closed SSL certificate handling, sanitizes download filenames, and registers no JS bridge.',
+      'Keeps all valid HTTP/HTTPS browsing and intent:// web fallbacks inside Osei Browser (never launching Chrome), confirms mailto/tel/sms/geo externally, blocks unsafe schemes, enforces API 28+ private process isolation, blocks trackers, enforces fail-closed SSL errors, prevents download traversal, and registers zero JS bridges.',
   },
   {
     name: 'downloads',
@@ -53,6 +53,10 @@ const SECURITY_CONTROLS = [
     implementation: 'MIXED_CONTENT_NEVER_ALLOW and Safe Browsing metadata are enabled by default.',
   },
   {
+    control: 'Isolated private browsing (API 28+)',
+    implementation: 'PrivateBrowserActivity runs in :private with setDataDirectorySuffix("osei_private") and FLAG_SECURE. API 24–27 keeps normal cookies intact.',
+  },
+  {
     control: 'Cloud backup exclusion',
     implementation: 'data_extraction_rules.xml excludes Room history and DataStore settings from cloud backups.',
   },
@@ -76,8 +80,8 @@ const PARITY_ROWS = [
   },
   {
     capability: 'Real website rendering',
-    android: 'Android WebView engine',
-    preview: 'Sandboxed iframe + framing header check',
+    android: 'Native Android WebView (loadUrl)',
+    preview: 'Live header inspector (no iframe)',
   },
   {
     capability: 'SSL error blocking & HTTPS check',
@@ -104,7 +108,7 @@ export function ArchitectureView() {
           Architecture & Security Design
         </h1>
         <p className="mt-2 max-w-3xl text-sm sm:text-base text-slate-600 dark:text-slate-400">
-          Clean layered Kotlin architecture for <span className="font-mono text-slate-900 dark:text-slate-200">com.Osei.browser</span>, separating WebView engine logic, security policy, Room storage, and Material 3 UI.
+          Clean layered Kotlin architecture for <span className="font-mono text-slate-900 dark:text-slate-200">com.osei.browser</span>, separating WebView engine logic, process-isolated private browsing, security policy, Room storage, and Material 3 UI.
         </p>
       </div>
 

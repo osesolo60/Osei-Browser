@@ -4,8 +4,8 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  Copy,
   Download,
-  ExternalLink,
   EyeOff,
   History,
   Home,
@@ -13,10 +13,12 @@ import {
   LockOpen,
   Monitor,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Settings,
-  ShieldAlert,
+  Share2,
+  ShieldCheck,
   Smartphone,
   Star,
   Tablet,
@@ -31,13 +33,15 @@ import {
   HistoryItem,
   SEARCH_ENGINES,
   ShortcutItem,
+  SitePermissionItem,
+  SitePermissionType,
   ThemeMode,
   UrlInspectionResult,
 } from '../types';
 import { extractHost, formatBytes, HOME_URL, isSafeHttpUrl, resolveAddress } from '../utils/url';
 import { OseiLogo } from './OseiLogo';
 
-type BrowserOverlay = 'none' | 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'settings';
+type BrowserOverlay = 'none' | 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'permissions' | 'settings';
 type DeviceFrame = 'full' | 'tablet' | 'phone';
 
 interface BrowserPreviewProps {
@@ -55,19 +59,28 @@ interface BrowserPreviewProps {
   onAddShortcut: (title: string, url: string) => void;
   onDeleteShortcut: (id: string) => void;
   downloads: DownloadItem[];
+  sitePermissions: SitePermissionItem[];
+  onUpsertPermission: (host: string, type: SitePermissionType, allowed: boolean) => void;
+  onDeletePermission: (id: string) => void;
+  onClearPermissions: () => void;
   onStartZipDownload: () => void;
   onDeleteDownload: (id: string) => void;
   onClearDownloads: () => void;
-  onClearBrowsingData: (opts: { history: boolean; bookmarks: boolean; downloads: boolean }) => void;
+  onClearBrowsingData: (opts: {
+    history: boolean;
+    bookmarks: boolean;
+    downloads: boolean;
+    permissions: boolean;
+  }) => void;
 }
 
-function createTab(isIncognito = false, isDesktopMode = false): BrowserTab {
+function createTab(isIncognito = false, isDesktopMode = false, initialUrl = HOME_URL): BrowserTab {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    url: HOME_URL,
-    title: 'New Tab',
+    url: initialUrl,
+    title: initialUrl === HOME_URL ? 'New Tab' : extractHost(initialUrl) || 'New Tab',
     isIncognito,
-    historyStack: [HOME_URL],
+    historyStack: [initialUrl],
     historyIndex: 0,
     isDesktopMode,
     lastAccessedAt: Date.now(),
@@ -89,6 +102,10 @@ export function BrowserPreview({
   onAddShortcut,
   onDeleteShortcut,
   downloads,
+  sitePermissions,
+  onUpsertPermission,
+  onDeletePermission,
+  onClearPermissions,
   onStartZipDownload,
   onDeleteDownload,
   onClearDownloads,
@@ -99,14 +116,14 @@ export function BrowserPreview({
   const [overlay, setOverlay] = useState<BrowserOverlay>('none');
   const [deviceFrame, setDeviceFrame] = useState<DeviceFrame>('full');
   const [addressInput, setAddressInput] = useState('');
+  const [addressFocused, setAddressFocused] = useState(false);
   const [homeQuery, setHomeQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [inspection, setInspection] = useState<Record<string, UrlInspectionResult>>({});
   const [inspectingUrl, setInspectingUrl] = useState(false);
   const [showSecurityPanel, setShowSecurityPanel] = useState(false);
-  const [iframeKey, setIframeKey] = useState(0);
 
-  // Sub-screen form states
+  // Sub-screen states
   const [tabSection, setTabSection] = useState<'normal' | 'private'>('normal');
   const [historyFilter, setHistoryFilter] = useState('');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -118,9 +135,19 @@ export function BrowserPreview({
   const [showAddShortcut, setShowAddShortcut] = useState(false);
   const [newScTitle, setNewScTitle] = useState('');
   const [newScUrl, setNewScUrl] = useState('https://');
-  const [clearOpts, setClearOpts] = useState({ history: true, bookmarks: false, downloads: false });
+  const [permHost, setPermHost] = useState('');
+  const [permType, setPermType] = useState<SitePermissionType>('Location');
+  const [permAllowed, setPermAllowed] = useState(false);
+  const [clearOpts, setClearOpts] = useState({
+    history: true,
+    bookmarks: false,
+    downloads: false,
+    permissions: false,
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const addressWrapRef = useRef<HTMLFormElement>(null);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -135,23 +162,55 @@ export function BrowserPreview({
 
   useEffect(() => {
     if (!activeTab) return;
-    setAddressInput(activeTab.url === HOME_URL ? '' : activeTab.url);
+    if (!addressFocused) {
+      setAddressInput(activeTab.url === HOME_URL ? '' : activeTab.url);
+    }
     setShowSecurityPanel(false);
-  }, [activeTab?.id, activeTab?.url]);
+  }, [activeTab?.id, activeTab?.url, addressFocused]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (addressWrapRef.current && !addressWrapRef.current.contains(e.target as Node)) {
+        setAddressFocused(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  // Desktop keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        addressRef.current?.focus();
+        addressRef.current?.select();
+      } else if (mod && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        openNewTab(activeTab.isIncognito);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        openNewTab(true);
+      } else if (mod && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        closeTab(activeTab.id);
+      } else if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setShowSecurityPanel(false);
+        setAddressFocused(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 3600);
+    const timer = window.setTimeout(() => setNotice(null), 3400);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -165,6 +224,41 @@ export function BrowserPreview({
 
   const normalTabCount = tabs.filter((t) => !t.isIncognito).length;
   const incognitoTabCount = tabs.filter((t) => t.isIncognito).length;
+
+  const omniboxSuggestions = useMemo(() => {
+    const q = addressInput.trim().toLowerCase();
+    if (!addressFocused || q.length < 2) return [];
+    const seen = new Set<string>();
+    const results: { title: string; url: string; source: string }[] = [];
+    for (const bm of bookmarks) {
+      if (bm.title.toLowerCase().includes(q) || bm.url.toLowerCase().includes(q)) {
+        if (!seen.has(bm.url)) {
+          seen.add(bm.url);
+          results.push({ title: bm.title, url: bm.url, source: 'Bookmark' });
+        }
+      }
+      if (results.length >= 4) return results;
+    }
+    for (const h of history) {
+      if (h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)) {
+        if (!seen.has(h.url)) {
+          seen.add(h.url);
+          results.push({ title: h.title, url: h.url, source: 'History' });
+        }
+      }
+      if (results.length >= 6) return results;
+    }
+    for (const sc of shortcuts) {
+      if (sc.title.toLowerCase().includes(q) || sc.url.toLowerCase().includes(q)) {
+        if (!seen.has(sc.url)) {
+          seen.add(sc.url);
+          results.push({ title: sc.title, url: sc.url, source: 'Shortcut' });
+        }
+      }
+      if (results.length >= 6) return results;
+    }
+    return results;
+  }, [addressInput, addressFocused, bookmarks, history, shortcuts]);
 
   const inspectUrl = async (targetUrl: string) => {
     if (!isSafeHttpUrl(targetUrl)) return;
@@ -184,8 +278,7 @@ export function BrowserPreview({
             redirectLocation: null,
             hstsEnabled: false,
             contentType: null,
-            embeddable: false,
-            embedBlockReason: body.error ?? 'Inspection blocked by server policy.',
+            error: body.error ?? 'Connection check was blocked by server policy.',
           },
         }));
         return;
@@ -204,8 +297,7 @@ export function BrowserPreview({
           redirectLocation: null,
           hstsEnabled: false,
           contentType: null,
-          embeddable: false,
-          embedBlockReason: 'Network error while inspecting headers.',
+          error: 'Network error while checking this website.',
         },
       }));
     } finally {
@@ -214,12 +306,17 @@ export function BrowserPreview({
   };
 
   const navigateActiveTab = (rawInput: string) => {
+    setAddressFocused(false);
+    addressRef.current?.blur();
     const resolved = resolveAddress(rawInput, settings.searchEngine);
     if (resolved.kind === 'blocked' || resolved.kind === 'invalid') {
       setNotice(resolved.reason);
       return;
     }
-    const targetUrl = resolved.url;
+    let targetUrl = resolved.url;
+    if (resolved.kind === 'url' && settings.httpsUpgradeEnabled && targetUrl.startsWith('http://')) {
+      targetUrl = 'https://' + targetUrl.slice('http://'.length);
+    }
     const label = resolved.kind === 'search' ? resolved.query : resolved.host;
     setTabs((prev) =>
       prev.map((tab) => {
@@ -237,7 +334,6 @@ export function BrowserPreview({
       })
     );
     setOverlay('none');
-    setIframeKey((k) => k + 1);
     if (settings.saveHistory) {
       onRecordHistory(label, targetUrl, activeTab.isIncognito);
     }
@@ -267,6 +363,13 @@ export function BrowserPreview({
 
   const goHome = () => {
     setOverlay('none');
+    const homeTarget = settings.homepageUrl && settings.homepageUrl !== HOME_URL
+      ? settings.homepageUrl
+      : HOME_URL;
+    if (homeTarget !== HOME_URL) {
+      navigateActiveTab(homeTarget);
+      return;
+    }
     setTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== activeTab.id) return tab;
@@ -332,6 +435,31 @@ export function BrowserPreview({
     }
   };
 
+  const copyCurrentUrl = async () => {
+    setMenuOpen(false);
+    if (isHome) return;
+    try {
+      await navigator.clipboard.writeText(activeTab.url);
+      setNotice('Link copied to clipboard.');
+    } catch {
+      setNotice('Could not copy link in this browser.');
+    }
+  };
+
+  const shareCurrentPage = async () => {
+    setMenuOpen(false);
+    if (isHome) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: activeTab.title, url: activeTab.url });
+        return;
+      } catch {
+        // Fallback to copy
+      }
+    }
+    await copyCurrentUrl();
+  };
+
   const toggleBookmarkCurrent = () => {
     if (isHome) return;
     if (activeTab.isIncognito) {
@@ -383,6 +511,18 @@ export function BrowserPreview({
     setShowAddShortcut(false);
   };
 
+  const handlePermissionSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = permHost.trim();
+    if (!cleaned) {
+      setNotice('Enter a domain name such as wikipedia.org.');
+      return;
+    }
+    onUpsertPermission(cleaned, permType, permAllowed);
+    setPermHost('');
+    setNotice('Site permission rule saved.');
+  };
+
   const folders = useMemo(
     () => ['All', ...Array.from(new Set(bookmarks.map((b) => b.folder))).sort()],
     [bookmarks]
@@ -419,7 +559,7 @@ export function BrowserPreview({
 
   return (
     <div className="mx-auto max-w-[1400px] px-4 sm:px-6 py-5 space-y-4">
-      {/* Workspace Toolbar (outside top nav contract) */}
+      {/* Workspace Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
           {(
@@ -445,7 +585,15 @@ export function BrowserPreview({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOverlay(overlay === 'permissions' ? 'none' : 'permissions')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Permissions</span>
+          </button>
           <button
             type="button"
             onClick={() => openNewTab(true)}
@@ -460,13 +608,13 @@ export function BrowserPreview({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
-            <span>Browser Settings</span>
+            <span>Settings</span>
           </button>
         </div>
       </div>
 
       {/* Browser Shell Frame */}
-      <div className={`${frameClass} ${shellSurface} overflow-hidden flex flex-col min-h-[680px] transition-colors`}>
+      <div className={`${frameClass} ${shellSurface} overflow-hidden flex flex-col min-h-[700px] transition-colors`}>
         {/* Desktop/Tablet Tab Strip */}
         {deviceFrame !== 'phone' && (
           <div className={`hidden sm:flex items-center gap-1 px-3 pt-2 border-b ${barSurface} overflow-x-auto`}>
@@ -475,7 +623,7 @@ export function BrowserPreview({
               return (
                 <div
                   key={tab.id}
-                  className={`group flex items-center gap-2 px-3 py-2 text-xs rounded-t-lg border border-b-0 max-w-[200px] min-w-[110px] transition-colors cursor-pointer ${
+                  className={`group flex items-center gap-2 px-3 py-2 text-xs rounded-t-lg border border-b-0 max-w-[210px] min-w-[110px] transition-colors cursor-pointer ${
                     isActive
                       ? isIncognito
                         ? 'bg-slate-950 text-slate-100 border-slate-800'
@@ -541,7 +689,6 @@ export function BrowserPreview({
               type="button"
               onClick={() => {
                 if (!isHome) {
-                  setIframeKey((k) => k + 1);
                   void inspectUrl(activeTab.url);
                 }
               }}
@@ -553,11 +700,12 @@ export function BrowserPreview({
           </div>
 
           <form
+            ref={addressWrapRef}
             onSubmit={(e) => {
               e.preventDefault();
               navigateActiveTab(addressInput);
             }}
-            className="flex-1 min-w-0"
+            className="flex-1 min-w-0 relative"
           >
             <div
               className={`flex items-center gap-2 h-10 px-3.5 rounded-full border transition-colors ${
@@ -585,8 +733,10 @@ export function BrowserPreview({
                 )}
               </button>
               <input
+                ref={addressRef}
                 type="text"
                 value={addressInput}
+                onFocus={() => setAddressFocused(true)}
                 onChange={(e) => setAddressInput(e.target.value)}
                 placeholder={
                   isIncognito
@@ -595,7 +745,17 @@ export function BrowserPreview({
                 }
                 className="w-full min-w-0 bg-transparent text-sm focus:outline-none placeholder:text-slate-400"
               />
-              {!isHome && (
+              {addressFocused && addressInput && (
+                <button
+                  type="button"
+                  onClick={() => setAddressInput('')}
+                  aria-label="Clear address"
+                  className="shrink-0 cursor-pointer p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {!isHome && !addressFocused && (
                 <button
                   type="button"
                   onClick={toggleBookmarkCurrent}
@@ -610,6 +770,34 @@ export function BrowserPreview({
                 </button>
               )}
             </div>
+
+            {omniboxSuggestions.length > 0 && (
+              <div
+                className={`absolute left-0 right-0 top-11 z-40 rounded-xl border shadow-lg overflow-hidden ${
+                  isIncognito
+                    ? 'bg-slate-900 border-slate-700 text-slate-100'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {omniboxSuggestions.map((s) => (
+                  <button
+                    key={`${s.source}-${s.url}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      navigateActiveTab(s.url);
+                    }}
+                    className="w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium truncate">{s.title}</div>
+                      <div className={`text-xs font-mono truncate ${subtleText}`}>{s.url}</div>
+                    </div>
+                    <span className={`text-xs shrink-0 ${subtleText}`}>{s.source}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </form>
 
           <div className="flex items-center gap-1 shrink-0" ref={menuRef}>
@@ -636,7 +824,7 @@ export function BrowserPreview({
 
             {menuOpen && (
               <div
-                className={`absolute right-3 top-13 z-30 w-56 rounded-xl border shadow-lg py-1.5 text-sm ${
+                className={`absolute right-3 top-13 z-40 w-60 rounded-xl border shadow-lg py-1.5 text-sm ${
                   isIncognito
                     ? 'bg-slate-900 border-slate-700 text-slate-100'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
@@ -644,6 +832,21 @@ export function BrowserPreview({
               >
                 <MenuButton onClick={() => openNewTab(false)} icon={Plus} label="New Tab" />
                 <MenuButton onClick={() => openNewTab(true)} icon={EyeOff} label="New Private Tab" />
+                {!isHome && (
+                  <>
+                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                    <MenuButton onClick={copyCurrentUrl} icon={Copy} label="Copy Link" />
+                    <MenuButton onClick={shareCurrentPage} icon={Share2} label="Share Page" />
+                    <MenuButton
+                      onClick={() => {
+                        setMenuOpen(false);
+                        window.print();
+                      }}
+                      icon={Printer}
+                      label="Print Page"
+                    />
+                  </>
+                )}
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                 <MenuButton
                   onClick={() => {
@@ -672,6 +875,15 @@ export function BrowserPreview({
                   label="Downloads"
                   count={downloads.length}
                 />
+                <MenuButton
+                  onClick={() => {
+                    setOverlay('permissions');
+                    setMenuOpen(false);
+                  }}
+                  icon={ShieldCheck}
+                  label="Site Permissions"
+                  count={sitePermissions.length}
+                />
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                 <MenuButton
                   onClick={() => {
@@ -687,7 +899,7 @@ export function BrowserPreview({
 
           {showSecurityPanel && (
             <div
-              className={`absolute left-4 top-13 z-30 w-[min(360px,calc(100%-2rem))] rounded-xl border shadow-lg p-4 text-sm space-y-2 ${
+              className={`absolute left-4 top-13 z-40 w-[min(380px,calc(100%-2rem))] rounded-xl border shadow-lg p-4 text-sm space-y-2 ${
                 isIncognito
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
@@ -711,7 +923,7 @@ export function BrowserPreview({
               </div>
               {isHome ? (
                 <p className={`text-xs leading-relaxed ${subtleText}`}>
-                  No remote website is loaded on this tab. Invalid SSL certificates are always blocked in the Android WebView implementation.
+                  No remote website is loaded on this tab. Invalid SSL certificates are always blocked in the Android WebView implementation, and third-party tracker blocking runs locally.
                 </p>
               ) : currentInspection ? (
                 <dl className="text-xs space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
@@ -721,15 +933,25 @@ export function BrowserPreview({
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className={subtleText}>Reachable</dt>
-                    <dd>{currentInspection.reachable ? `Yes (HTTP ${currentInspection.status ?? '—'})` : 'No'}</dd>
+                    <dd className="tabular-nums">
+                      {currentInspection.reachable ? `Yes (HTTP ${currentInspection.status ?? '—'})` : 'No'}
+                    </dd>
                   </div>
+                  {currentInspection.redirectLocation && (
+                    <div className="flex justify-between gap-3">
+                      <dt className={subtleText}>Redirects to</dt>
+                      <dd className="font-mono truncate max-w-[200px]">{currentInspection.redirectLocation}</dd>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-3">
                     <dt className={subtleText}>HSTS header</dt>
                     <dd>{currentInspection.hstsEnabled ? 'Present' : 'Not detected'}</dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className={subtleText}>Iframe embedding</dt>
-                    <dd>{currentInspection.embeddable ? 'Permitted' : 'Blocked by site'}</dd>
+                    <dt className={subtleText}>Content-Type</dt>
+                    <dd className="font-mono truncate max-w-[200px]">
+                      {currentInspection.contentType ?? 'Not reported'}
+                    </dd>
                   </div>
                 </dl>
               ) : (
@@ -740,6 +962,23 @@ export function BrowserPreview({
             </div>
           )}
         </div>
+
+        {/* Optional Bookmarks Quick Bar on Desktop/Tablet */}
+        {deviceFrame !== 'phone' && !isIncognito && bookmarks.length > 0 && overlay === 'none' && (
+          <div className={`hidden sm:flex items-center gap-3 px-4 py-1.5 border-b text-xs overflow-x-auto ${barSurface}`}>
+            {bookmarks.slice(0, 8).map((bm) => (
+              <button
+                key={bm.id}
+                type="button"
+                onClick={() => navigateActiveTab(bm.url)}
+                className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Bookmark className="w-3 h-3 opacity-60" />
+                <span>{bm.title}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Inline Notice Banner */}
         {notice && (
@@ -1141,6 +1380,102 @@ export function BrowserPreview({
                 </div>
               )}
             </div>
+          ) : overlay === 'permissions' ? (
+            <div className="p-5 sm:p-6 space-y-6 flex-1 max-w-3xl">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-xl font-semibold">Website Permissions</h2>
+                <div className="flex items-center gap-3">
+                  {sitePermissions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearPermissions();
+                        setNotice('All site permission rules reset.');
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
+                    >
+                      Reset All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOverlay('none')}
+                    className="text-sm font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Back
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handlePermissionSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <input
+                  type="text"
+                  value={permHost}
+                  onChange={(e) => setPermHost(e.target.value)}
+                  placeholder="example.org"
+                  className="sm:col-span-5 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono"
+                />
+                <select
+                  value={permType}
+                  onChange={(e) => setPermType(e.target.value as SitePermissionType)}
+                  className="sm:col-span-3 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="Location">Location</option>
+                  <option value="Camera">Camera</option>
+                  <option value="Microphone">Microphone</option>
+                </select>
+                <select
+                  value={permAllowed ? 'allow' : 'block'}
+                  onChange={(e) => setPermAllowed(e.target.value === 'allow')}
+                  className="sm:col-span-2 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="block">Block</option>
+                  <option value="allow">Allow</option>
+                </select>
+                <button
+                  type="submit"
+                  className="sm:col-span-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  Save
+                </button>
+              </form>
+
+              {sitePermissions.length === 0 ? (
+                <p className={`py-8 text-sm ${subtleText}`}>
+                  No saved permission rules. Add a site above to preview the rule table synced to Room on Android.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                  {sitePermissions.map((perm) => (
+                    <div key={perm.id} className="py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium font-mono truncate">{perm.host}</div>
+                        <div className={`text-xs ${subtleText}`}>
+                          {perm.type} · {perm.allowed ? 'Allowed' : 'Blocked'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onUpsertPermission(perm.host, perm.type, !perm.allowed)}
+                          className="px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+                        >
+                          {perm.allowed ? 'Block' : 'Allow'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Delete rule"
+                          onClick={() => onDeletePermission(perm.id)}
+                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4 text-slate-500" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : overlay === 'settings' ? (
             <div className="p-5 sm:p-6 space-y-6 flex-1 max-w-3xl">
               <div className="flex items-center justify-between gap-3">
@@ -1181,6 +1516,24 @@ export function BrowserPreview({
                   </select>
                 </SettingRow>
 
+                <SettingRow label="Homepage" description="Enter osei://home or an https:// address">
+                  <input
+                    type="text"
+                    value={settings.homepageUrl}
+                    onChange={(e) => onUpdateSettings({ homepageUrl: e.target.value })}
+                    className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Default download folder" description="Configured on Android via DownloadManager">
+                  <input
+                    type="text"
+                    value={settings.downloadDirectory}
+                    onChange={(e) => onUpdateSettings({ downloadDirectory: e.target.value })}
+                    className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
+                </SettingRow>
+
                 <SettingRow label="Text size" description={`${settings.textSizePercent}% preview scale`}>
                   <input
                     type="range"
@@ -1193,12 +1546,18 @@ export function BrowserPreview({
                   />
                 </SettingRow>
 
-                <SettingRow label="Default download location" description="Configured on Android via DownloadManager">
-                  <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                    {settings.downloadDirectory}
-                  </span>
-                </SettingRow>
-
+                <ToggleRow
+                  label="Block known trackers & ad scripts"
+                  description="Local third-party domain filter inside Android WebView"
+                  checked={settings.blockTrackers}
+                  onChange={(v) => onUpdateSettings({ blockTrackers: v })}
+                />
+                <ToggleRow
+                  label="Upgrade HTTP links to HTTPS"
+                  description="Automatically prefer encrypted connections"
+                  checked={settings.httpsUpgradeEnabled}
+                  onChange={(v) => onUpdateSettings({ httpsUpgradeEnabled: v })}
+                />
                 <ToggleRow
                   label="Desktop site mode by default"
                   description="Android WebView uses a desktop User-Agent for new tabs"
@@ -1236,6 +1595,22 @@ export function BrowserPreview({
                   onChange={(v) => onUpdateSettings({ saveHistory: v })}
                 />
 
+                <div className="py-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-medium">Website permissions</div>
+                    <div className={`text-xs ${subtleText}`}>
+                      {sitePermissions.length} saved rule{sitePermissions.length === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOverlay('permissions')}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
+                  >
+                    Manage
+                  </button>
+                </div>
+
                 <div className="py-4 space-y-3">
                   <div>
                     <div className="text-sm font-medium">Clear local preview data</div>
@@ -1269,6 +1644,15 @@ export function BrowserPreview({
                       />
                       <span>Download list</span>
                     </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={clearOpts.permissions}
+                        onChange={(e) => setClearOpts((o) => ({ ...o, permissions: e.target.checked }))}
+                        className="accent-blue-700"
+                      />
+                      <span>Site permissions</span>
+                    </label>
                   </div>
                   <button
                     type="button"
@@ -1285,7 +1669,7 @@ export function BrowserPreview({
                 <div className="py-4 space-y-1">
                   <div className="text-sm font-medium">About Osei Browser</div>
                   <p className={`text-xs leading-relaxed ${subtleText}`}>
-                    Version 1.0.0 · Package <span className="font-mono">com.Osei.browser</span> · Original Kotlin, Jetpack Compose, Material 3, Room, and Android WebView browser project.
+                    Version 1.0.0 · Package <span className="font-mono">com.osei.browser</span> · Shortcuts: Ctrl/Cmd+L address bar, Ctrl/Cmd+T new tab, Ctrl/Cmd+Shift+N private tab, Ctrl/Cmd+W close tab.
                   </p>
                 </div>
               </div>
@@ -1454,86 +1838,26 @@ export function BrowserPreview({
               </div>
             </div>
           ) : (
-            /* Active Webpage View — Honest live header check + sandboxed iframe when allowed */
-            <div className="flex-1 flex flex-col">
-              {inspectingUrl && !currentInspection ? (
-                <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500">
-                  Checking website headers and embedding policy for {extractHost(activeTab.url)}...
+            /* Active Webpage View — no iframe wrapper, no HTTP diagnostic report */
+            <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
+              <div className="max-w-md w-full text-center space-y-4">
+                <OseiLogo size={48} incognito={isIncognito} />
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  {activeTab.title || extractHost(activeTab.url)}
+                </h2>
+                <p className={`text-sm leading-relaxed ${subtleText}`}>
+                  Live websites load directly inside the native Android WebView in the compiled Osei Browser app. This web companion cannot run Android WebView inside a desktop browser tab.
+                </p>
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={goHome}
+                    className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+                  >
+                    Back to Home
+                  </button>
                 </div>
-              ) : currentInspection && !currentInspection.embeddable ? (
-                <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
-                  <div className="max-w-lg w-full space-y-4">
-                    <div className="flex items-center gap-2.5 text-slate-900 dark:text-slate-100">
-                      <ShieldAlert className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-                      <h2 className="text-lg font-semibold">Direct preview restricted by site</h2>
-                    </div>
-                    <p className={`text-sm leading-relaxed ${subtleText}`}>
-                      {currentInspection.embedBlockReason ?? 'This site does not allow embedding inside a browser preview frame.'} On Android, Osei Browser loads this website directly inside the native Android WebView without iframe restrictions.
-                    </p>
-                    <dl className="text-xs border-t border-b border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800">
-                      <div className="py-2 flex justify-between gap-4">
-                        <dt className={subtleText}>Requested URL</dt>
-                        <dd className="font-mono truncate">{activeTab.url}</dd>
-                      </div>
-                      <div className="py-2 flex justify-between gap-4">
-                        <dt className={subtleText}>Server status</dt>
-                        <dd className="tabular-nums">
-                          {currentInspection.reachable
-                            ? `HTTP ${currentInspection.status ?? '—'}`
-                            : 'Unreachable from preview host'}
-                        </dd>
-                      </div>
-                      <div className="py-2 flex justify-between gap-4">
-                        <dt className={subtleText}>HSTS header</dt>
-                        <dd>{currentInspection.hstsEnabled ? 'Enabled' : 'Not detected'}</dd>
-                      </div>
-                    </dl>
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <a
-                        href={activeTab.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                        <span>Open Website Directly</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={goHome}
-                        className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        Return Home
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col">
-                  <div className={`px-4 py-2 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${barSurface}`}>
-                    <span className={subtleText}>
-                      Live sandboxed preview · Some sites still block iframe rendering in browser engines.
-                    </span>
-                    <a
-                      href={activeTab.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
-                    >
-                      <span>Open in new window</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                  <iframe
-                    key={`${activeTab.id}-${iframeKey}`}
-                    src={activeTab.url}
-                    title={activeTab.title}
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                    referrerPolicy="no-referrer"
-                    className="w-full flex-1 min-h-[520px] bg-white border-0"
-                  />
-                </div>
-              )}
+              </div>
             </div>
           )}
         </div>

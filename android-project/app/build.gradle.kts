@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.Osei.browser"
+    namespace = "com.osei.browser"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.Osei.browser"
+        applicationId = "com.osei.browser"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

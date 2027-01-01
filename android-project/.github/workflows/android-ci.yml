@@ -1,0 +1,126 @@
+name: Android CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Test, Lint, and Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        id: unit-tests
+        run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Run Android Lint
+        id: lint
+        run: ./gradlew lintDebug --stacktrace --no-daemon
+
+      - name: Upload Android Lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: ignore
+
+      - name: Build Debug APK
+        id: debug-apk
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
+
+      - name: Upload Debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osei-browser-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Decode release signing keystore (when configured)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.OSEI_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.OSEI_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OSEI_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OSEI_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${{ runner.temp }}/release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not set; building unsigned release AAB."
+          fi
+
+      - name: Build Release App Bundle (AAB)
+        id: release-bundle
+        env:
+          OSEI_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          OSEI_KEYSTORE_PASSWORD: ${{ secrets.OSEI_KEYSTORE_PASSWORD }}
+          OSEI_KEY_ALIAS: ${{ secrets.OSEI_KEY_ALIAS }}
+          OSEI_KEY_PASSWORD: ${{ secrets.OSEI_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease --stacktrace --no-daemon
+
+      - name: Upload Release App Bundle
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osei-browser-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release.jks"
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "## Osei Browser Android CI Summary"
+            echo ""
+            echo "| Step | Outcome |"
+            echo "| --- | --- |"
+            echo "| Unit tests (\`testDebugUnitTest\`) | ${{ steps.unit-tests.outcome }} |"
+            echo "| Android Lint (\`lintDebug\`) | ${{ steps.lint.outcome }} |"
+            echo "| Debug APK (\`assembleDebug\`) | ${{ steps.debug-apk.outcome }} |"
+            echo "| Release AAB (\`bundleRelease\`) | ${{ steps.release-bundle.outcome }} |"
+            echo "| Release signing configured | ${{ steps.signing.outputs.signed }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

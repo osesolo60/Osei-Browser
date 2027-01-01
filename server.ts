@@ -14,12 +14,29 @@ interface ProjectFileEntry {
   size: number;
   lines: number;
   category: string;
+  isBinary?: boolean;
+}
+
+const BINARY_EXTENSIONS = new Set(['.jar', '.png', '.jpg', '.jpeg', '.webp', '.ico', '.jks', '.keystore', '.zip', '.apk', '.aab']);
+
+function isBinaryFile(relPath: string): boolean {
+  const ext = path.extname(relPath).toLowerCase();
+  return BINARY_EXTENSIONS.has(ext);
 }
 
 function categorizeFile(relPath: string): string {
+  if (relPath.startsWith('.github/')) return 'CI / GitHub Actions';
   if (relPath.includes('/src/test/')) return 'Unit Tests';
   if (relPath.includes('/src/androidTest/')) return 'Database Tests';
-  if (relPath.endsWith('.kts') || relPath.endsWith('.toml') || relPath.endsWith('.properties') || relPath.endsWith('.pro')) {
+  if (
+    relPath === 'gradlew' ||
+    relPath === 'gradlew.bat' ||
+    relPath.startsWith('gradle/') ||
+    relPath.endsWith('.kts') ||
+    relPath.endsWith('.toml') ||
+    relPath.endsWith('.properties') ||
+    relPath.endsWith('.pro')
+  ) {
     return 'Gradle & Config';
   }
   if (relPath.includes('/res/') || relPath.endsWith('AndroidManifest.xml')) return 'Manifest & Resources';
@@ -37,19 +54,21 @@ function collectAndroidFiles(dir: string, acc: ProjectFileEntry[] = []): Project
   if (!fs.existsSync(dir)) return acc;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') && entry.name !== '.github') continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       collectAndroidFiles(fullPath, acc);
     } else if (entry.isFile()) {
       const rel = path.relative(ANDROID_ROOT, fullPath).split(path.sep).join('/');
       const stat = fs.statSync(fullPath);
-      const content = fs.readFileSync(fullPath, 'utf8');
+      const binary = isBinaryFile(rel);
+      const lines = binary ? 0 : fs.readFileSync(fullPath, 'utf8').split(/\r?\n/).length;
       acc.push({
         path: rel,
         size: stat.size,
-        lines: content.split(/\r?\n/).length,
+        lines,
         category: categorizeFile(rel),
+        ...(binary ? { isBinary: true } : {}),
       });
     }
   }
@@ -96,34 +115,6 @@ function isBlockedHostname(hostname: string): boolean {
   );
 }
 
-function parseFramingPolicy(xFrameOptions: string | null, csp: string | null): {
-  embeddable: boolean;
-  reason: string | null;
-} {
-  if (xFrameOptions) {
-    const val = xFrameOptions.toLowerCase();
-    if (val.includes('deny') || val.includes('sameorigin')) {
-      return {
-        embeddable: false,
-        reason: `Site sets X-Frame-Options: ${xFrameOptions}`,
-      };
-    }
-  }
-  if (csp) {
-    const match = csp.match(/frame-ancestors\s+([^;]+)/i);
-    if (match) {
-      const policy = match[1].trim().toLowerCase();
-      if (policy === "'none'" || policy === "'self'" || (!policy.includes('*') && !policy.includes('https:'))) {
-        return {
-          embeddable: false,
-          reason: `Site restricts embedding via Content-Security-Policy (frame-ancestors ${match[1].trim()})`,
-        };
-      }
-    }
-  }
-  return { embeddable: true, reason: null };
-}
-
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -137,7 +128,7 @@ async function startServer() {
       const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
       res.json({
         root: 'android-project',
-        packageName: 'com.Osei.browser',
+        packageName: 'com.osei.browser',
         fileCount: files.length,
         totalLines,
         totalBytes,
@@ -174,9 +165,20 @@ async function startServer() {
         res.status(404).json({ error: 'Requested path is not a file.' });
         return;
       }
+      const rel = path.relative(realRoot, realTarget).split(path.sep).join('/');
+      if (isBinaryFile(rel)) {
+        res.json({
+          path: rel,
+          size: stat.size,
+          lines: 0,
+          isBinary: true,
+          content: `Binary file (${stat.size.toLocaleString()} bytes) — included intact inside the downloadable project ZIP archive.\n\nFile: ${rel}`,
+        });
+        return;
+      }
       const content = fs.readFileSync(realTarget, 'utf8');
       res.json({
-        path: path.relative(realRoot, realTarget).split(path.sep).join('/'),
+        path: rel,
         size: stat.size,
         lines: content.split(/\r?\n/).length,
         content,
@@ -200,10 +202,11 @@ async function startServer() {
         const fullPath = path.resolve(ANDROID_ROOT, file.path);
         if (!fullPath.startsWith(ANDROID_ROOT + path.sep)) continue;
         const buffer = fs.readFileSync(fullPath);
-        folder.file(file.path, buffer);
+        folder.file(file.path, buffer, file.path === 'gradlew' ? { unixPermissions: 0o755 } : undefined);
       }
       const archive = await zip.generateAsync({
         type: 'nodebuffer',
+        platform: 'UNIX',
         compression: 'DEFLATE',
         compressionOptions: { level: 6 },
       });
@@ -265,12 +268,9 @@ async function startServer() {
         },
       });
 
-      const xFrameOptions = response.headers.get('x-frame-options');
-      const csp = response.headers.get('content-security-policy');
       const hsts = response.headers.get('strict-transport-security');
       const location = response.headers.get('location');
       const contentType = response.headers.get('content-type');
-      const framing = parseFramingPolicy(xFrameOptions, csp);
 
       res.json({
         url: parsed.toString(),
@@ -281,9 +281,6 @@ async function startServer() {
         redirectLocation: location,
         hstsEnabled: Boolean(hsts),
         contentType,
-        embeddable: framing.embeddable,
-        embedBlockReason: framing.reason,
-        xFrameOptions,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Connection failed.';
@@ -296,8 +293,6 @@ async function startServer() {
         redirectLocation: null,
         hstsEnabled: false,
         contentType: null,
-        embeddable: false,
-        embedBlockReason: 'Could not reach the server from this preview environment.',
         error: message,
       });
     }

@@ -8,12 +8,12 @@ interface BuildGuideViewProps {
 
 const COMMAND_BLOCKS = [
   {
-    title: '01. Open project & generate Gradle wrapper (optional for CLI)',
-    command: 'gradle wrapper --gradle-version 8.11.1',
+    title: '01. Run unit tests (included Gradle 8.11.1 wrapper)',
+    command: './gradlew testDebugUnitTest',
   },
   {
-    title: '02. Run unit tests (URL validation, security, tabs, downloads, navigation)',
-    command: './gradlew testDebugUnitTest',
+    title: '02. Run Android Lint checks',
+    command: './gradlew lintDebug',
   },
   {
     title: '03. Run instrumented Room database tests (requires emulator or device)',
@@ -40,7 +40,7 @@ export OSEI_KEY_PASSWORD="your-key-password"
 
 const PLAY_STORE_STEPS = [
   'Enrol the app in Play App Signing inside Google Play Console before your first upload.',
-  'Confirm whether you want to keep com.Osei.browser or refactor to lowercase com.osei.browser (recommended by Android Lint and Play Console conventions) before creating the Play Console listing.',
+  'Application ID and namespace are standardized to lowercase com.osei.browser across Gradle, manifest, Kotlin sources, and tests.',
   'Publish a privacy policy URL accurately stating local-only Room storage, optional camera/mic/location prompts, and WebView behavior.',
   'Complete the Data Safety form and verify android:allowBackup="false" and usesCleartextTraffic="false" remain enabled in release builds.',
   'Prepare phone, 7-inch tablet, and 10-inch tablet screenshots alongside a 512x512 launcher icon and 1024x500 feature graphic.',
@@ -87,7 +87,7 @@ export function BuildGuideView({ onDownloadZip, downloadingZip }: BuildGuideView
           Build Verification Status
         </h2>
         <p className="mt-1.5 text-sm text-amber-900 dark:text-amber-100/90 leading-relaxed">
-          This web workspace runs on Node.js without Java, Gradle, or the Android SDK. No Android APK compilation or Gradle test execution was performed here. Download the project archive, open it in Android Studio (JDK 17 + Android SDK 35), and run the commands below to compile, test, and generate your APK or Play Store App Bundle.
+          This web workspace runs on Node.js without Java, Gradle, or the Android SDK. No Android APK compilation or Gradle test execution was performed here. The bundled archive includes the official Gradle 8.11.1 wrapper (<span className="font-mono">gradlew</span>, <span className="font-mono">gradlew.bat</span>, <span className="font-mono">gradle-wrapper.jar</span>) and a GitHub Actions workflow (<span className="font-mono">.github/workflows/android-ci.yml</span>) to run unit tests, Android Lint, debug APK, and release App Bundle builds automatically.
         </p>
       </div>
 

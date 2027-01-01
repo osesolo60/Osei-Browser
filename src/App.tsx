@@ -7,6 +7,7 @@ import {
   DownloadItem,
   HistoryItem,
   ShortcutItem,
+  SitePermissionItem,
 } from './types';
 import { BrowserPreview } from './components/BrowserPreview';
 import { SourceExplorer } from './components/SourceExplorer';
@@ -19,6 +20,7 @@ const STORAGE_KEYS = {
   history: 'osei_browser_history_v1',
   shortcuts: 'osei_browser_shortcuts_v1',
   downloads: 'osei_browser_downloads_v1',
+  permissions: 'osei_browser_permissions_v1',
 };
 
 const DEFAULT_SETTINGS: BrowserSettings = {
@@ -33,6 +35,8 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   blockThirdPartyCookies: true,
   blockPopups: true,
   doNotTrack: true,
+  blockTrackers: true,
+  httpsUpgradeEnabled: true,
   blockUnsafeDownloads: true,
   saveHistory: true,
 };
@@ -74,6 +78,9 @@ export default function App() {
   const [downloads, setDownloads] = useState<DownloadItem[]>(() =>
     readJson<DownloadItem[]>(STORAGE_KEYS.downloads, [])
   );
+  const [sitePermissions, setSitePermissions] = useState<SitePermissionItem[]>(() =>
+    readJson<SitePermissionItem[]>(STORAGE_KEYS.permissions, [])
+  );
   const [downloadingZip, setDownloadingZip] = useState(false);
 
   // Sync light/dark class on <html>
@@ -110,6 +117,10 @@ export default function App() {
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEYS.downloads, JSON.stringify(downloads));
   }, [downloads]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.permissions, JSON.stringify(sitePermissions));
+  }, [sitePermissions]);
 
   const handleDownloadProjectZip = async () => {
     if (downloadingZip) return;
@@ -324,6 +335,27 @@ export default function App() {
               setShortcuts((prev) => prev.filter((s) => s.id !== id))
             }
             downloads={downloads}
+            sitePermissions={sitePermissions}
+            onUpsertPermission={(host, type, allowed) =>
+              setSitePermissions((prev) => {
+                const normalized = host.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+                if (!normalized) return prev;
+                const existing = prev.find((p) => p.host === normalized && p.type === type);
+                if (existing) {
+                  return prev.map((p) =>
+                    p.id === existing.id ? { ...p, allowed, updatedAt: Date.now() } : p
+                  );
+                }
+                return [
+                  { id: `perm-${Date.now()}`, host: normalized, type, allowed, updatedAt: Date.now() },
+                  ...prev,
+                ];
+              })
+            }
+            onDeletePermission={(id) =>
+              setSitePermissions((prev) => prev.filter((p) => p.id !== id))
+            }
+            onClearPermissions={() => setSitePermissions([])}
             onStartZipDownload={handleDownloadProjectZip}
             onDeleteDownload={(id) =>
               setDownloads((prev) => prev.filter((d) => d.id !== id))
@@ -333,6 +365,7 @@ export default function App() {
               if (opts.history) setHistory([]);
               if (opts.bookmarks) setBookmarks([]);
               if (opts.downloads) setDownloads([]);
+              if (opts.permissions) setSitePermissions([]);
             }}
           />
         )}
@@ -352,7 +385,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
-        <span>Osei Browser · com.Osei.browser · Android Kotlin &amp; Jetpack Compose</span>
+        <span>Osei Browser · com.osei.browser · Android Kotlin &amp; Jetpack Compose</span>
         <span>Download the project archive to compile and test in Android Studio.</span>
       </footer>
     </div>

@@ -9,7 +9,7 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
-    <!-- Optional website permissions, requested strictly on user interaction -->
+    <!-- Optional website permissions, requested strictly after explicit user consent -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -53,6 +53,17 @@
                 <data android:scheme="http" />
             </intent-filter>
         </activity>
+
+        <!-- Dedicated OS process for isolated WebView cookies/storage on Android 9 (API 28+) -->
+        <activity
+            android:name=".PrivateBrowserActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":private"
+            android:taskAffinity="com.osei.browser.private"
+            android:windowSoftInputMode="adjustResize" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -61,6 +61,16 @@ export interface ShortcutItem {
   monogram: string;
 }
 
+export type SitePermissionType = 'Location' | 'Camera' | 'Microphone';
+
+export interface SitePermissionItem {
+  id: string;
+  host: string;
+  type: SitePermissionType;
+  allowed: boolean;
+  updatedAt: number;
+}
+
 export interface BrowserSettings {
   searchEngine: SearchEngineId;
   homepageUrl: string;
@@ -73,6 +83,8 @@ export interface BrowserSettings {
   blockThirdPartyCookies: boolean;
   blockPopups: boolean;
   doNotTrack: boolean;
+  blockTrackers: boolean;
+  httpsUpgradeEnabled: boolean;
   blockUnsafeDownloads: boolean;
   saveHistory: boolean;
 }
@@ -86,9 +98,6 @@ export interface UrlInspectionResult {
   redirectLocation: string | null;
   hstsEnabled: boolean;
   contentType: string | null;
-  embeddable: boolean;
-  embedBlockReason: string | null;
-  xFrameOptions?: string | null;
   error?: string;
 }
 
