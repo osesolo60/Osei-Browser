@@ -14,6 +14,9 @@ import com.osei.browser.ui.DownloadsScreen
 import com.osei.browser.ui.HistoryScreen
 import com.osei.browser.ui.SitePermissionsScreen
 import com.osei.browser.ui.TabsScreen
+import com.osei.browser.ui.AccountScreen
+import com.osei.browser.ui.AccountViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 object BrowserRoutes {
     const val BROWSER = "browser"
@@ -23,6 +26,7 @@ object BrowserRoutes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val SITE_PERMISSIONS = "site_permissions"
+    const val ACCOUNT = "account"
 }
 
 @Composable
@@ -121,6 +125,14 @@ fun OseiBrowserNavGraph(
                 },
                 onDeletePermission = { viewModel.deleteSitePermission(it) },
                 onClearAll = { viewModel.clearSitePermissions() },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(BrowserRoutes.ACCOUNT) {
+            val accountViewModel: AccountViewModel = viewModel()
+            AccountScreen(
+                viewModel = accountViewModel,
                 onBack = { navController.popBackStack() }
             )
         }
