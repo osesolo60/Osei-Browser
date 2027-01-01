@@ -2,7 +2,6 @@ package com.osei.browser.security
 
 import android.net.http.SslError
 import android.webkit.CookieManager
-import android.webkit.URLUtil
 import android.webkit.WebStorage
 import android.webkit.WebView
 import java.util.Locale
@@ -53,18 +52,26 @@ object SecurityManager {
         contentDisposition: String?,
         mimeType: String?
     ): DownloadSafetyAssessment {
-        val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
-        // Some Android versions omit a known executable extension when the server
-        // sends a generic MIME type. Preserve the URL's final filename in that case.
+        // Keep this logic independent of Android framework helpers so it also works
+        // in local JVM unit tests, where Android SDK methods are not implemented.
+        val dispositionFilename = contentDisposition
+            ?.let { disposition ->
+                Regex("""filename\\*?=(?:UTF-8''|\\")?([^";]+)""", RegexOption.IGNORE_CASE)
+                    .find(disposition)?.groupValues?.getOrNull(1)?.trim()?.trim('"')
+            }
+            ?.takeIf { it.isNotBlank() }
         val urlFilename = runCatching {
-            android.net.Uri.parse(url).lastPathSegment
+            java.net.URI(url).rawPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         }.getOrNull()
-        val filenameWithUrlExtension = if (
-            guessed.substringAfterLast('.', "").isEmpty() &&
-            !urlFilename.isNullOrBlank() &&
-            urlFilename.contains('.')
-        ) urlFilename else guessed
-        val sanitized = sanitizeFilename(filenameWithUrlExtension)
+        val mimeExtension = when (mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)) {
+            "application/vnd.android.package-archive" -> "apk"
+            "application/x-msdownload" -> "exe"
+            "application/pdf" -> "pdf"
+            "text/plain" -> "txt"
+            else -> "bin"
+        }
+        val guessed = dispositionFilename ?: urlFilename ?: "download.$mimeExtension"
+        val sanitized = sanitizeFilename(guessed)
         val ext = sanitized.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val normalizedMime = mimeType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
 
