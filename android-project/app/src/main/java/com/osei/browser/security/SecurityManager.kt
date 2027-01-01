@@ -54,7 +54,17 @@ object SecurityManager {
         mimeType: String?
     ): DownloadSafetyAssessment {
         val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
-        val sanitized = sanitizeFilename(guessed)
+        // Some Android versions omit a known executable extension when the server
+        // sends a generic MIME type. Preserve the URL's final filename in that case.
+        val urlFilename = runCatching {
+            android.net.Uri.parse(url).lastPathSegment
+        }.getOrNull()
+        val filenameWithUrlExtension = if (
+            guessed.substringAfterLast('.', "").isEmpty() &&
+            !urlFilename.isNullOrBlank() &&
+            urlFilename.contains('.')
+        ) urlFilename else guessed
+        val sanitized = sanitizeFilename(filenameWithUrlExtension)
         val ext = sanitized.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val normalizedMime = mimeType?.lowercase(Locale.ROOT)?.substringBefore(';')?.trim()
 
