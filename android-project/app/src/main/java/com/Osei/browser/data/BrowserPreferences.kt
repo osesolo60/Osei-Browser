@@ -1,0 +1,115 @@
+package com.Osei.browser.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.Osei.browser.domain.BrowserSettings
+import com.Osei.browser.domain.BrowserTab
+import com.Osei.browser.domain.SearchEngine
+import com.Osei.browser.domain.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.browserDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "osei_browser_settings"
+)
+
+class BrowserPreferences(private val context: Context) {
+
+    private object Keys {
+        val SEARCH_ENGINE = stringPreferencesKey("search_engine")
+        val HOMEPAGE_URL = stringPreferencesKey("homepage_url")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DOWNLOAD_DIRECTORY = stringPreferencesKey("download_directory")
+        val DESKTOP_SITE_DEFAULT = booleanPreferencesKey("desktop_site_default")
+        val TEXT_ZOOM_PERCENT = intPreferencesKey("text_zoom_percent")
+        val JAVASCRIPT_ENABLED = booleanPreferencesKey("javascript_enabled")
+        val COOKIES_ENABLED = booleanPreferencesKey("cookies_enabled")
+        val THIRD_PARTY_COOKIES = booleanPreferencesKey("third_party_cookies")
+        val BLOCK_POPUPS = booleanPreferencesKey("block_popups")
+        val DO_NOT_TRACK = booleanPreferencesKey("do_not_track")
+        val HTTPS_ONLY_WARNINGS = booleanPreferencesKey("https_only_warnings")
+        val BLOCK_UNSAFE_DOWNLOADS = booleanPreferencesKey("block_unsafe_downloads")
+        val SAVE_HISTORY = booleanPreferencesKey("save_history")
+    }
+
+    val settingsFlow: Flow<BrowserSettings> = context.browserDataStore.data.map { prefs ->
+        BrowserSettings(
+            searchEngine = SearchEngine.fromId(prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.DUCKDUCKGO.id),
+            homepageUrl = prefs[Keys.HOMEPAGE_URL] ?: BrowserTab.HOME_URL,
+            themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.id),
+            downloadDirectory = prefs[Keys.DOWNLOAD_DIRECTORY] ?: "Downloads/OseiBrowser",
+            desktopSiteDefault = prefs[Keys.DESKTOP_SITE_DEFAULT] ?: false,
+            textZoomPercent = (prefs[Keys.TEXT_ZOOM_PERCENT] ?: 100).coerceIn(75, 200),
+            javascriptEnabled = prefs[Keys.JAVASCRIPT_ENABLED] ?: true,
+            cookiesEnabled = prefs[Keys.COOKIES_ENABLED] ?: true,
+            thirdPartyCookiesEnabled = prefs[Keys.THIRD_PARTY_COOKIES] ?: false,
+            blockPopups = prefs[Keys.BLOCK_POPUPS] ?: true,
+            doNotTrack = prefs[Keys.DO_NOT_TRACK] ?: true,
+            httpsOnlyWarnings = prefs[Keys.HTTPS_ONLY_WARNINGS] ?: true,
+            blockUnsafeDownloads = prefs[Keys.BLOCK_UNSAFE_DOWNLOADS] ?: true,
+            saveHistory = prefs[Keys.SAVE_HISTORY] ?: true
+        )
+    }
+
+    suspend fun setSearchEngine(engine: SearchEngine) {
+        context.browserDataStore.edit { it[Keys.SEARCH_ENGINE] = engine.id }
+    }
+
+    suspend fun setHomepageUrl(url: String) {
+        context.browserDataStore.edit { it[Keys.HOMEPAGE_URL] = url.ifBlank { BrowserTab.HOME_URL } }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.browserDataStore.edit { it[Keys.THEME_MODE] = mode.id }
+    }
+
+    suspend fun setDownloadDirectory(directory: String) {
+        context.browserDataStore.edit { it[Keys.DOWNLOAD_DIRECTORY] = directory.ifBlank { "Downloads/OseiBrowser" } }
+    }
+
+    suspend fun setDesktopSiteDefault(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.DESKTOP_SITE_DEFAULT] = enabled }
+    }
+
+    suspend fun setTextZoomPercent(percent: Int) {
+        context.browserDataStore.edit { it[Keys.TEXT_ZOOM_PERCENT] = percent.coerceIn(75, 200) }
+    }
+
+    suspend fun setJavascriptEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.JAVASCRIPT_ENABLED] = enabled }
+    }
+
+    suspend fun setCookiesEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.COOKIES_ENABLED] = enabled }
+    }
+
+    suspend fun setThirdPartyCookiesEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.THIRD_PARTY_COOKIES] = enabled }
+    }
+
+    suspend fun setBlockPopups(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.BLOCK_POPUPS] = enabled }
+    }
+
+    suspend fun setDoNotTrack(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.DO_NOT_TRACK] = enabled }
+    }
+
+    suspend fun setHttpsOnlyWarnings(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.HTTPS_ONLY_WARNINGS] = enabled }
+    }
+
+    suspend fun setBlockUnsafeDownloads(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.BLOCK_UNSAFE_DOWNLOADS] = enabled }
+    }
+
+    suspend fun setSaveHistory(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.SAVE_HISTORY] = enabled }
+    }
+}

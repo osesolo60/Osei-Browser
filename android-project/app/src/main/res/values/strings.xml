@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Osei Browser</string>
+    <string name="download_channel_name">Downloads</string>
+    <string name="download_channel_description">Shows real-time status for files downloaded with Osei Browser.</string>
+</resources>
