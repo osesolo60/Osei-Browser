@@ -30,6 +30,12 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -59,7 +65,7 @@ jobs:
         with:
           name: osei-browser-build-reports
           path: |
-            android-project/app/build/reports/tests/testDebugUnitTest/
-            android-project/app/build/reports/lint-results-debug.html
-            android-project/app/build/reports/lint-results-debug.xml
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
