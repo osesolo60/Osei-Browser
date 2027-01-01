@@ -1,0 +1,251 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private account profile stored per user (never contains passwords or auth secrets).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID matching the document owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "User full or display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "User email address stored privately under the owner path."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional short profile note."
+        },
+        "preferredSearchEngine": {
+          "type": "string",
+          "enum": ["duckduckgo", "google", "brave", "bing", "startpage"],
+          "description": "Preferred default search engine."
+        },
+        "syncEnabled": {
+          "type": "boolean",
+          "description": "Whether browser data sync is enabled for this verified account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "preferredSearchEngine", "syncEnabled", "createdAt", "updatedAt"]
+    },
+    "SyncedBookmark": {
+      "title": "SyncedBookmark",
+      "description": "Private bookmark belonging to a single verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Bookmark display title."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^https?://.+",
+          "description": "Safe HTTP or HTTPS URL."
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Bookmark folder name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "title", "url", "folder", "createdAt", "updatedAt"]
+    },
+    "SyncedHistoryItem": {
+      "title": "SyncedHistoryItem",
+      "description": "Private non-incognito browsing history entry belonging to a single verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Visited page title."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^https?://.+",
+          "description": "Visited HTTP or HTTPS URL."
+        },
+        "visitedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server visit timestamp."
+        }
+      },
+      "required": ["ownerId", "title", "url", "visitedAt"]
+    },
+    "UserBrowserPreferences": {
+      "title": "UserBrowserPreferences",
+      "description": "Private browser settings synced for a single verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "searchEngine": {
+          "type": "string",
+          "enum": ["duckduckgo", "google", "brave", "bing", "startpage"]
+        },
+        "homepageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "desktopSiteDefault": {
+          "type": "boolean"
+        },
+        "showBookmarksBar": {
+          "type": "boolean"
+        },
+        "wideReaderLayout": {
+          "type": "boolean"
+        },
+        "autoplayMedia": {
+          "type": "boolean"
+        },
+        "textSizePercent": {
+          "type": "number"
+        },
+        "javascriptEnabled": {
+          "type": "boolean"
+        },
+        "cookiesEnabled": {
+          "type": "boolean"
+        },
+        "blockThirdPartyCookies": {
+          "type": "boolean"
+        },
+        "blockPopups": {
+          "type": "boolean"
+        },
+        "doNotTrack": {
+          "type": "boolean"
+        },
+        "blockTrackers": {
+          "type": "boolean"
+        },
+        "httpsUpgradeEnabled": {
+          "type": "boolean"
+        },
+        "blockUnsafeDownloads": {
+          "type": "boolean"
+        },
+        "saveHistory": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "searchEngine",
+        "homepageUrl",
+        "themeMode",
+        "desktopSiteDefault",
+        "showBookmarksBar",
+        "wideReaderLayout",
+        "autoplayMedia",
+        "textSizePercent",
+        "javascriptEnabled",
+        "cookiesEnabled",
+        "blockThirdPartyCookies",
+        "blockPopups",
+        "doNotTrack",
+        "blockTrackers",
+        "httpsUpgradeEnabled",
+        "blockUnsafeDownloads",
+        "saveHistory",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private PII profile document accessible strictly by the owning authenticated user."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/SyncedBookmark" },
+      "description": "Per-user private bookmarks accessible only by the verified owner."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/SyncedHistoryItem" },
+      "description": "Per-user private browsing history accessible only by the verified owner."
+    },
+    "/users/{userId}/preferences/browser": {
+      "schema": { "$ref": "#/entities/UserBrowserPreferences" },
+      "description": "Per-user private browser settings accessible only by the verified owner."
+    }
+  }
+}

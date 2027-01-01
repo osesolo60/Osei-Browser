@@ -8,7 +8,7 @@ interface BuildGuideViewProps {
 
 const COMMAND_BLOCKS = [
   {
-    title: '01. Run unit tests (included Gradle 8.11.1 wrapper)',
+    title: '01. Run unit tests (included Gradle 8.14.9 wrapper)',
     command: './gradlew testDebugUnitTest',
   },
   {
@@ -68,7 +68,7 @@ export function BuildGuideView({ onDownloadZip, downloadingZip }: BuildGuideView
             APK Build & Play Store Guide
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-            Target SDK 35 · Minimum SDK 24 · Kotlin 2.1.0 · Jetpack Compose BOM 2024.12.01 · Room 2.6.1
+            Target SDK 36 · Minimum SDK 24 · AGP 8.13.2 · Kotlin 2.3.21 · Compose BOM 2026.06.01 · Room 2.8.5
           </p>
         </div>
         <button
@@ -87,7 +87,7 @@ export function BuildGuideView({ onDownloadZip, downloadingZip }: BuildGuideView
           Build Verification Status
         </h2>
         <p className="mt-1.5 text-sm text-amber-900 dark:text-amber-100/90 leading-relaxed">
-          This web workspace runs on Node.js without Java, Gradle, or the Android SDK. No Android APK compilation or Gradle test execution was performed here. The bundled archive includes the official Gradle 8.11.1 wrapper (<span className="font-mono">gradlew</span>, <span className="font-mono">gradlew.bat</span>, <span className="font-mono">gradle-wrapper.jar</span>) and a GitHub Actions workflow (<span className="font-mono">.github/workflows/android-ci.yml</span>) to run unit tests, Android Lint, debug APK, and release App Bundle builds automatically.
+          This web workspace runs on Node.js without Java, Gradle, or the Android SDK. No Android APK compilation, Android Lint, or Gradle test execution was performed here. The bundled archive includes the Gradle 8.14.9 wrapper configuration (<span className="font-mono">gradlew</span>, <span className="font-mono">gradlew.bat</span>, <span className="font-mono">gradle-wrapper.jar</span>, <span className="font-mono">gradle-wrapper.properties</span>) and a GitHub Actions workflow (<span className="font-mono">.github/workflows/android-ci.yml</span>, JDK 21) to run unit tests, Android Lint, debug APK, and release App Bundle builds automatically.
         </p>
       </div>
 

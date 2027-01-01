@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import {
   AppSection,
@@ -9,10 +9,24 @@ import {
   ShortcutItem,
   SitePermissionItem,
 } from './types';
+import { useAuth } from './context/AuthContext';
+import {
+  clearSyncedHistory,
+  deleteSyncedBookmark,
+  deleteSyncedHistoryItem,
+  loadSyncedBookmarks,
+  loadSyncedHistory,
+  loadUserPreferences,
+  saveSyncedBookmark,
+  saveSyncedHistoryItem,
+  saveUserPreferences,
+} from './services/userDataService';
 import { BrowserPreview } from './components/BrowserPreview';
 import { SourceExplorer } from './components/SourceExplorer';
 import { ArchitectureView } from './components/ArchitectureView';
 import { BuildGuideView } from './components/BuildGuideView';
+import { AccountPanel } from './components/AccountPanel';
+import { AuthModal, type AuthScreenMode } from './components/AuthModal';
 
 const STORAGE_KEYS = {
   settings: 'osei_browser_settings_v1',
@@ -29,6 +43,9 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   themeMode: 'system',
   downloadDirectory: 'Downloads/OseiBrowser',
   desktopSiteDefault: false,
+  showBookmarksBar: true,
+  wideReaderLayout: false,
+  autoplayMedia: false,
   textSizePercent: 100,
   javascriptEnabled: true,
   cookiesEnabled: true,
@@ -62,10 +79,14 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const { user, profile, authReady } = useAuth();
   const [section, setSection] = useState<AppSection>('browser');
-  const [settings, setSettings] = useState<BrowserSettings>(() =>
-    readJson<BrowserSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
-  );
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthScreenMode>('signin');
+  const [settings, setSettings] = useState<BrowserSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readJson<Partial<BrowserSettings>>(STORAGE_KEYS.settings, {}),
+  }));
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     readJson<BookmarkItem[]>(STORAGE_KEYS.bookmarks, [])
   );
@@ -83,6 +104,18 @@ export default function App() {
   );
   const [downloadingZip, setDownloadingZip] = useState(false);
 
+  const cloudSyncActive = Boolean(
+    authReady && user && user.emailVerified && (profile ? profile.syncEnabled : true)
+  );
+  const syncedUidRef = useRef<string | null>(null);
+  const prevUserUidRef = useRef<string | null>(null);
+  const prefsHydratedRef = useRef(false);
+
+  const openAuthModal = (mode: AuthScreenMode = 'signin') => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  };
+
   // Sync light/dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -98,17 +131,73 @@ export default function App() {
     return () => mq.removeEventListener('change', apply);
   }, [settings.themeMode]);
 
+  // Isolate per-user state cleanly on sign-in, email verification, and sign-out
   useEffect(() => {
+    if (!authReady) return;
+
+    const currentUid = user?.uid ?? null;
+    if (prevUserUidRef.current && prevUserUidRef.current !== currentUid) {
+      // Clear previous account's in-memory data immediately to prevent cross-user leakage
+      syncedUidRef.current = null;
+      prefsHydratedRef.current = false;
+      setBookmarks(currentUid ? [] : readJson<BookmarkItem[]>(STORAGE_KEYS.bookmarks, []));
+      setHistory(currentUid ? [] : readJson<HistoryItem[]>(STORAGE_KEYS.history, []));
+      setSettings(
+        currentUid
+          ? DEFAULT_SETTINGS
+          : { ...DEFAULT_SETTINGS, ...readJson<Partial<BrowserSettings>>(STORAGE_KEYS.settings, {}) }
+      );
+    }
+    prevUserUidRef.current = currentUid;
+
+    if (!cloudSyncActive || !currentUid) {
+      syncedUidRef.current = null;
+      prefsHydratedRef.current = false;
+      return;
+    }
+
+    if (syncedUidRef.current === currentUid) return;
+    syncedUidRef.current = currentUid;
+    let active = true;
+
+    void Promise.all([
+      loadSyncedBookmarks(currentUid),
+      loadSyncedHistory(currentUid),
+      loadUserPreferences(currentUid),
+    ])
+      .then(([remoteBookmarks, remoteHistory, remotePrefs]) => {
+        if (!active || syncedUidRef.current !== currentUid) return;
+        setBookmarks(remoteBookmarks);
+        setHistory(remoteHistory);
+        if (remotePrefs) {
+          setSettings((prev) => ({ ...DEFAULT_SETTINGS, ...prev, ...remotePrefs }));
+        }
+        prefsHydratedRef.current = true;
+      })
+      .catch(() => {
+        prefsHydratedRef.current = true;
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, user?.uid, cloudSyncActive]);
+
+  // Persist guest data locally only when NOT signed into an account
+  useEffect(() => {
+    if (user) return;
     window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
-  }, [settings]);
+  }, [settings, user]);
 
   useEffect(() => {
+    if (user) return;
     window.localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(bookmarks));
-  }, [bookmarks]);
+  }, [bookmarks, user]);
 
   useEffect(() => {
+    if (user) return;
     window.localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
-  }, [history]);
+  }, [history, user]);
 
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEYS.shortcuts, JSON.stringify(shortcuts));
@@ -121,6 +210,16 @@ export default function App() {
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEYS.permissions, JSON.stringify(sitePermissions));
   }, [sitePermissions]);
+
+  // Debounced cloud preferences sync for verified accounts (never writes per keystroke)
+  useEffect(() => {
+    if (!cloudSyncActive || !user || !prefsHydratedRef.current) return;
+    const uid = user.uid;
+    const timer = window.setTimeout(() => {
+      void saveUserPreferences(uid, settings).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [settings, cloudSyncActive, user]);
 
   const handleDownloadProjectZip = async () => {
     if (downloadingZip) return;
@@ -221,6 +320,7 @@ export default function App() {
     { id: 'source', label: 'Source Code' },
     { id: 'architecture', label: 'Architecture' },
     { id: 'build', label: 'Build Guide' },
+    { id: 'account', label: user ? 'Account' : 'Sign In' },
   ];
 
   return (
@@ -289,36 +389,66 @@ export default function App() {
           <BrowserPreview
             settings={settings}
             onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+            onResetSettings={() => setSettings(DEFAULT_SETTINGS)}
             bookmarks={bookmarks}
-            onAddBookmark={(title, url, folder) =>
-              setBookmarks((prev) => {
-                if (prev.some((b) => b.url === url)) return prev;
-                return [
-                  { id: `bm-${Date.now()}`, title, url, folder, createdAt: Date.now() },
-                  ...prev,
-                ];
-              })
-            }
-            onUpdateBookmark={(id, title, url, folder) =>
+            onAddBookmark={(title, url, folder) => {
+              if (bookmarks.some((b) => b.url === url)) return;
+              const newItem: BookmarkItem = {
+                id: `bm-${Date.now()}`,
+                title,
+                url,
+                folder,
+                createdAt: Date.now(),
+              };
+              setBookmarks((prev) => (prev.some((b) => b.url === url) ? prev : [newItem, ...prev]));
+              if (cloudSyncActive && user) {
+                void saveSyncedBookmark(user.uid, newItem, true).catch(() => {});
+              }
+            }}
+            onUpdateBookmark={(id, title, url, folder) => {
               setBookmarks((prev) =>
                 prev.map((b) => (b.id === id ? { ...b, title, url, folder } : b))
-              )
-            }
-            onDeleteBookmark={(id) =>
-              setBookmarks((prev) => prev.filter((b) => b.id !== id))
-            }
+              );
+              if (cloudSyncActive && user) {
+                void saveSyncedBookmark(
+                  user.uid,
+                  { id, title, url, folder, createdAt: Date.now() },
+                  false
+                ).catch(() => {});
+              }
+            }}
+            onDeleteBookmark={(id) => {
+              setBookmarks((prev) => prev.filter((b) => b.id !== id));
+              if (cloudSyncActive && user) {
+                void deleteSyncedBookmark(user.uid, id).catch(() => {});
+              }
+            }}
             history={history}
             onRecordHistory={(title, url, isIncognito) => {
               if (isIncognito) return;
-              setHistory((prev) => [
-                { id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title, url, visitedAt: Date.now() },
-                ...prev.slice(0, 199),
-              ]);
+              const entry: HistoryItem = {
+                id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                title,
+                url,
+                visitedAt: Date.now(),
+              };
+              setHistory((prev) => [entry, ...prev.slice(0, 199)]);
+              if (cloudSyncActive && user) {
+                void saveSyncedHistoryItem(user.uid, entry).catch(() => {});
+              }
             }}
-            onDeleteHistory={(id) =>
-              setHistory((prev) => prev.filter((h) => h.id !== id))
-            }
-            onClearHistory={() => setHistory([])}
+            onDeleteHistory={(id) => {
+              setHistory((prev) => prev.filter((h) => h.id !== id));
+              if (cloudSyncActive && user) {
+                void deleteSyncedHistoryItem(user.uid, id).catch(() => {});
+              }
+            }}
+            onClearHistory={() => {
+              setHistory([]);
+              if (cloudSyncActive && user) {
+                void clearSyncedHistory(user.uid).catch(() => {});
+              }
+            }}
             shortcuts={shortcuts}
             onAddShortcut={(title, url) =>
               setShortcuts((prev) => [
@@ -362,11 +492,16 @@ export default function App() {
             }
             onClearDownloads={() => setDownloads([])}
             onClearBrowsingData={(opts) => {
-              if (opts.history) setHistory([]);
+              if (opts.history) {
+                setHistory([]);
+                if (cloudSyncActive && user) void clearSyncedHistory(user.uid).catch(() => {});
+              }
               if (opts.bookmarks) setBookmarks([]);
               if (opts.downloads) setDownloads([]);
               if (opts.permissions) setSitePermissions([]);
             }}
+            onOpenAccount={() => setSection('account')}
+            onOpenAuth={openAuthModal}
           />
         )}
         {section === 'source' && (
@@ -382,12 +517,30 @@ export default function App() {
             downloadingZip={downloadingZip}
           />
         )}
+        {section === 'account' && (
+          <AccountPanel
+            onOpenAuth={openAuthModal}
+            onBackToBrowser={() => setSection('browser')}
+            onSearchEngineSynced={(engine) =>
+              setSettings((prev) => ({ ...prev, searchEngine: engine }))
+            }
+          />
+        )}
       </main>
 
       <footer className="border-t border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <span>Osei Browser · com.osei.browser · Android Kotlin &amp; Jetpack Compose</span>
         <span>Download the project archive to compile and test in Android Studio.</span>
       </footer>
+
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={() => {
+          setSection('account');
+        }}
+      />
     </div>
   );
 }

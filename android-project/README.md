@@ -2,8 +2,8 @@
 
 **Application name:** Osei Browser  
 **Application ID & Namespace:** `com.osei.browser`  
-**Platform:** Android (minSdk 24, targetSdk 35, compileSdk 35)  
-**Stack:** Kotlin 2.1.0, Jetpack Compose (BOM 2024.12.01), Material 3, Android WebView (`androidx.webkit` 1.12.1), Room 2.6.1, DataStore Preferences 1.1.1, Kotlin Coroutines & StateFlow, Navigation Compose.
+**Platform:** Android (minSdk 24, targetSdk 36, compileSdk 36)  
+**Stack:** AGP 8.13.2, Kotlin 2.3.21, KSP 2.3.16, Jetpack Compose (BOM 2026.06.01), Material 3, Android WebView (`androidx.webkit` 1.18.0), Room 2.8.5, DataStore Preferences 1.3.0, Kotlin Coroutines & StateFlow, Navigation Compose.
 
 ## Architecture
 
@@ -72,11 +72,11 @@ app/src/main/java/com/osei/browser/
 
 ## Gradle Wrapper & GitHub Actions CI
 
-This project ships with the official **Gradle 8.11.1 wrapper**:
+This project is configured for **Gradle 8.14.9** via the wrapper:
 - `gradlew`
 - `gradlew.bat`
-- `gradle/wrapper/gradle-wrapper.jar` (SHA-256: `2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046`)
-- `gradle/wrapper/gradle-wrapper.properties`
+- `gradle/wrapper/gradle-wrapper.jar` (wrapper bootstrapper; downloads Gradle 8.14.9 per `gradle-wrapper.properties` with SHA-256 verification)
+- `gradle/wrapper/gradle-wrapper.properties` (SHA-256: `a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff`)
 
 Continuous integration is configured in `.github/workflows/android-ci.yml`, running:
 1. `./gradlew testDebugUnitTest --stacktrace --no-daemon`
@@ -84,7 +84,7 @@ Continuous integration is configured in `.github/workflows/android-ci.yml`, runn
 3. `./gradlew assembleDebug --stacktrace --no-daemon`
 4. `./gradlew bundleRelease --stacktrace --no-daemon` (automatically signed when GitHub Secrets `OSEI_KEYSTORE_BASE64`, `OSEI_KEYSTORE_PASSWORD`, `OSEI_KEY_ALIAS`, and `OSEI_KEY_PASSWORD` are configured; unsigned otherwise).
 
-## Local Build Instructions (Requires JDK 17 + Android SDK 35)
+## Local Build Instructions (Requires JDK 21 + Android SDK 36; app bytecode targets JVM 17)
 
 ```bash
 # 1. Run unit tests
@@ -111,4 +111,4 @@ export OSEI_KEY_PASSWORD="your-key-password"
 
 ## Build Verification Status
 
-This source tree was audited and updated inside a Node.js web workspace without Java, Gradle, or the Android SDK. **No Android APK/AAB compilation or Gradle/JUnit test execution has been run here.** Push to GitHub to run `.github/workflows/android-ci.yml`, or open the archive in Android Studio (JDK 17 + Android SDK 35) to run the Gradle commands above.
+This source tree was audited and updated inside a Node.js web workspace without Java, Gradle, or the Android SDK. **No Android APK/AAB compilation, Android Lint, or Gradle/JUnit test execution has been run here.** Push to GitHub to run `.github/workflows/android-ci.yml`, or open the archive in Android Studio (JDK 21 + Android SDK 36) to run the Gradle commands above.

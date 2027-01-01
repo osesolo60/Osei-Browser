@@ -1,23 +1,23 @@
 [versions]
-agp = "8.7.3"
-kotlin = "2.1.0"
-ksp = "2.1.0-1.0.29"
-coreKtx = "1.15.0"
-lifecycle = "2.8.7"
-activityCompose = "1.9.3"
-composeBom = "2024.12.01"
-navigationCompose = "2.8.5"
-room = "2.6.1"
-datastore = "1.1.1"
-webkit = "1.12.1"
-coroutines = "1.9.0"
-materialIconsExtended = "1.7.6"
+agp = "8.13.2"
+kotlin = "2.3.21"
+ksp = "2.3.16"
+coreKtx = "1.18.0"
+lifecycle = "2.11.1"
+activityCompose = "1.13.1"
+composeBom = "2026.06.01"
+navigationCompose = "2.9.8"
+room = "2.8.5"
+datastore = "1.3.0"
+webkit = "1.18.0"
+coroutines = "1.11.0"
 junit = "4.13.2"
-androidxTestExtJunit = "1.2.1"
-espressoCore = "3.6.1"
-robolectric = "4.14.1"
-mockk = "1.13.13"
-turbine = "1.2.0"
+androidxTestExtJunit = "1.3.0"
+espressoCore = "3.7.0"
+androidxTestCore = "1.7.0"
+robolectric = "4.18.1"
+mockk = "1.14.13"
+turbine = "1.2.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -33,7 +33,7 @@ androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-toolin
 androidx-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
-androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended", version.ref = "materialIconsExtended" }
+androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
@@ -47,7 +47,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
-androidx-test-core = { group = "androidx.test", name = "core-ktx", version = "1.6.1" }
+androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }

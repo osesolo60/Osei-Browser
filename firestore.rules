@@ -1,0 +1,226 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Reusable Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidSearchEngine(val) {
+      return val is string && val in ['duckduckgo', 'google', 'brave', 'bing', 'startpage'];
+    }
+
+    function isValidThemeMode(val) {
+      return val is string && val in ['light', 'dark', 'system'];
+    }
+
+    function isValidHttpUrl(val) {
+      return val is string && val.size() >= 8 && val.size() <= 2048 && val.matches('^https?://.+');
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'preferredSearchEngine', 'syncEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'bio', 'preferredSearchEngine', 'syncEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3 && data.email.size() <= 254
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && isValidSearchEngine(data.preferredSearchEngine)
+        && data.syncEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'url', 'folder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'url', 'folder', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidHttpUrl(data.url)
+        && data.folder is string
+        && data.folder.size() >= 1 && data.folder.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryItem(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'url', 'visitedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'url', 'visitedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1 && data.title.size() <= 200
+        && isValidHttpUrl(data.url)
+        && data.visitedAt is timestamp;
+    }
+
+    function isValidBrowserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'searchEngine', 'homepageUrl', 'themeMode', 'desktopSiteDefault',
+          'showBookmarksBar', 'wideReaderLayout', 'autoplayMedia', 'textSizePercent',
+          'javascriptEnabled', 'cookiesEnabled', 'blockThirdPartyCookies', 'blockPopups',
+          'doNotTrack', 'blockTrackers', 'httpsUpgradeEnabled', 'blockUnsafeDownloads',
+          'saveHistory', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'searchEngine', 'homepageUrl', 'themeMode', 'desktopSiteDefault',
+          'showBookmarksBar', 'wideReaderLayout', 'autoplayMedia', 'textSizePercent',
+          'javascriptEnabled', 'cookiesEnabled', 'blockThirdPartyCookies', 'blockPopups',
+          'doNotTrack', 'blockTrackers', 'httpsUpgradeEnabled', 'blockUnsafeDownloads',
+          'saveHistory', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidSearchEngine(data.searchEngine)
+        && data.homepageUrl is string && data.homepageUrl.size() >= 1 && data.homepageUrl.size() <= 500
+        && isValidThemeMode(data.themeMode)
+        && data.desktopSiteDefault is bool
+        && data.showBookmarksBar is bool
+        && data.wideReaderLayout is bool
+        && data.autoplayMedia is bool
+        && data.textSizePercent is number && data.textSizePercent >= 50 && data.textSizePercent <= 200
+        && data.javascriptEnabled is bool
+        && data.cookiesEnabled is bool
+        && data.blockThirdPartyCookies is bool
+        && data.blockPopups is bool
+        && data.doNotTrack is bool
+        && data.blockTrackers is bool
+        && data.httpsUpgradeEnabled is bool
+        && data.blockUnsafeDownloads is bool
+        && data.saveHistory is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Strictly Isolated Private User Profile ---
+    match /users/{userId}/private/profile {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoURL', 'bio', 'preferredSearchEngine', 'syncEnabled', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Verified Owner-Only Bookmarks ---
+    match /users/{userId}/bookmarks/{bookmarkId} {
+      allow get: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId) && isVerifiedUser();
+      allow list: if isOwner(userId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(bookmarkId)
+        && isValidBookmark(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(bookmarkId)
+        && isValidBookmark(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'folder', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId) && isVerifiedUser();
+    }
+
+    // --- Verified Owner-Only Browsing History ---
+    match /users/{userId}/history/{historyId} {
+      allow get: if isValidId(userId) && isValidId(historyId) && isOwner(userId) && isVerifiedUser();
+      allow list: if isOwner(userId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(historyId)
+        && isValidHistoryItem(incoming(), userId)
+        && incoming().visitedAt == request.time;
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(historyId)
+        && isValidHistoryItem(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().visitedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'visitedAt']);
+      allow delete: if isValidId(userId) && isValidId(historyId) && isOwner(userId) && isVerifiedUser();
+    }
+
+    // --- Verified Owner-Only Browser Preferences ---
+    match /users/{userId}/preferences/browser {
+      allow get: if isValidId(userId) && isOwner(userId) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidBrowserPreferences(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidBrowserPreferences(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'searchEngine', 'homepageUrl', 'themeMode', 'desktopSiteDefault',
+          'showBookmarksBar', 'wideReaderLayout', 'autoplayMedia', 'textSizePercent',
+          'javascriptEnabled', 'cookiesEnabled', 'blockThirdPartyCookies', 'blockPopups',
+          'doNotTrack', 'blockTrackers', 'httpsUpgradeEnabled', 'blockUnsafeDownloads',
+          'saveHistory', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId) && isVerifiedUser();
+    }
+  }
+}

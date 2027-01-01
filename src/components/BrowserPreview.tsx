@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  Check,
   Copy,
   Download,
   EyeOff,
@@ -11,27 +12,37 @@ import {
   Home,
   Lock,
   LockOpen,
+  Mic,
   Monitor,
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Share2,
-  ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Star,
   Tablet,
   Trash2,
+  UserCircle2,
   X,
 } from 'lucide-react';
 import {
+  AiModeTask,
+  AiPageContext,
+  AiSource,
+  AiTurn,
   BookmarkItem,
   BrowserSettings,
   BrowserTab,
   DownloadItem,
   HistoryItem,
+  RenderedPage,
   SEARCH_ENGINES,
+  SITE_PERMISSION_TYPES,
   ShortcutItem,
   SitePermissionItem,
   SitePermissionType,
@@ -39,14 +50,20 @@ import {
   UrlInspectionResult,
 } from '../types';
 import { extractHost, formatBytes, HOME_URL, isSafeHttpUrl, resolveAddress } from '../utils/url';
+import { useAuth } from '../context/AuthContext';
+import { useVoiceSearch } from '../hooks/useVoiceSearch';
+import { AiModeView } from './AiModeView';
+import { LiveWebView } from './LiveWebView';
 import { OseiLogo } from './OseiLogo';
+import type { AuthScreenMode } from './AuthModal';
 
-type BrowserOverlay = 'none' | 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'permissions' | 'settings';
+type BrowserOverlay = 'none' | 'ai' | 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'permissions' | 'settings';
 type DeviceFrame = 'full' | 'tablet' | 'phone';
 
 interface BrowserPreviewProps {
   settings: BrowserSettings;
   onUpdateSettings: (patch: Partial<BrowserSettings>) => void;
+  onResetSettings: () => void;
   bookmarks: BookmarkItem[];
   onAddBookmark: (title: string, url: string, folder: string) => void;
   onUpdateBookmark: (id: string, title: string, url: string, folder: string) => void;
@@ -72,6 +89,8 @@ interface BrowserPreviewProps {
     downloads: boolean;
     permissions: boolean;
   }) => void;
+  onOpenAccount?: () => void;
+  onOpenAuth?: (mode: AuthScreenMode) => void;
 }
 
 function createTab(isIncognito = false, isDesktopMode = false, initialUrl = HOME_URL): BrowserTab {
@@ -87,9 +106,45 @@ function createTab(isIncognito = false, isDesktopMode = false, initialUrl = HOME
   };
 }
 
+function extractPageContext(page: RenderedPage | undefined): AiPageContext | undefined {
+  if (!page || page.kind === 'error') return undefined;
+  const parts: string[] = [];
+  if (page.description) parts.push(page.description);
+
+  for (const block of page.blocks) {
+    if (block.type === 'heading' || block.type === 'blockquote' || block.type === 'code') {
+      parts.push(block.text);
+    } else if (block.type === 'paragraph') {
+      parts.push(block.inlines.map((n) => n.text).join(''));
+    } else if (block.type === 'list') {
+      for (const item of block.items) {
+        parts.push(`- ${item.map((n) => n.text).join('')}`);
+      }
+    } else if (block.type === 'linkCard') {
+      parts.push(block.description ? `${block.title}: ${block.description}` : block.title);
+    }
+    if (parts.join('\n').length > 12000) break;
+  }
+
+  if (page.searchResults.length > 0) {
+    for (const r of page.searchResults.slice(0, 12)) {
+      parts.push(`${r.title} (${r.host}): ${r.snippet}`);
+    }
+  }
+
+  const text = parts.join('\n').trim().slice(0, 12000);
+  if (!text) return undefined;
+  return {
+    title: page.title || page.host,
+    url: page.finalUrl || page.requestedUrl,
+    text,
+  };
+}
+
 export function BrowserPreview({
   settings,
   onUpdateSettings,
+  onResetSettings,
   bookmarks,
   onAddBookmark,
   onUpdateBookmark,
@@ -110,7 +165,10 @@ export function BrowserPreview({
   onDeleteDownload,
   onClearDownloads,
   onClearBrowsingData,
+  onOpenAccount,
+  onOpenAuth,
 }: BrowserPreviewProps) {
+  const { user, profile } = useAuth();
   const [tabs, setTabs] = useState<BrowserTab[]>(() => [createTab(false, settings.desktopSiteDefault)]);
   const [activeTabId, setActiveTabId] = useState<string>('');
   const [overlay, setOverlay] = useState<BrowserOverlay>('none');
@@ -121,6 +179,8 @@ export function BrowserPreview({
   const [notice, setNotice] = useState<string | null>(null);
   const [inspection, setInspection] = useState<Record<string, UrlInspectionResult>>({});
   const [inspectingUrl, setInspectingUrl] = useState(false);
+  const [pages, setPages] = useState<Record<string, RenderedPage>>({});
+  const [loadingPage, setLoadingPage] = useState(false);
   const [showSecurityPanel, setShowSecurityPanel] = useState(false);
 
   // Sub-screen states
@@ -138,11 +198,16 @@ export function BrowserPreview({
   const [permHost, setPermHost] = useState('');
   const [permType, setPermType] = useState<SitePermissionType>('Location');
   const [permAllowed, setPermAllowed] = useState(false);
+  const [permFilter, setPermFilter] = useState('');
+  const [confirmResetSettings, setConfirmResetSettings] = useState(false);
+  const [aiTurns, setAiTurns] = useState<AiTurn[]>([]);
+  const [attachedAiPage, setAttachedAiPage] = useState<AiPageContext | null>(null);
   const [clearOpts, setClearOpts] = useState({
     history: true,
     bookmarks: false,
     downloads: false,
     permissions: false,
+    cache: false,
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -220,6 +285,7 @@ export function BrowserPreview({
   const isIncognito = activeTab.isIncognito;
   const isHome = activeTab.url === HOME_URL;
   const currentInspection = !isHome ? inspection[activeTab.url] : undefined;
+  const currentPage = !isHome ? pages[activeTab.url] : undefined;
   const isBookmarked = !isHome && bookmarks.some((b) => b.url === activeTab.url);
 
   const normalTabCount = tabs.filter((t) => !t.isIncognito).length;
@@ -305,6 +371,64 @@ export function BrowserPreview({
     }
   };
 
+  const fetchLivePage = async (targetUrl: string, tabId: string, desktopMode: boolean) => {
+    if (!isSafeHttpUrl(targetUrl)) return;
+    setLoadingPage(true);
+    try {
+      const res = await fetch(
+        `/api/fetch-page?url=${encodeURIComponent(targetUrl)}&desktop=${desktopMode ? '1' : '0'}`
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setPages((prev) => ({
+          ...prev,
+          [targetUrl]: {
+            kind: 'error',
+            requestedUrl: targetUrl,
+            finalUrl: targetUrl,
+            host: extractHost(targetUrl),
+            isHttps: targetUrl.startsWith('https://'),
+            status: res.status,
+            title: extractHost(targetUrl) || 'Load failed',
+            navLinks: [],
+            blocks: [],
+            searchResults: [],
+            error: body.error ?? 'Could not load this website right now.',
+          },
+        }));
+        return;
+      }
+      const data = (await res.json()) as RenderedPage;
+      setPages((prev) => ({ ...prev, [targetUrl]: data }));
+      if (data.title) {
+        setTabs((prev) =>
+          prev.map((tab) =>
+            tab.id === tabId && tab.url === targetUrl ? { ...tab, title: data.title } : tab
+          )
+        );
+      }
+    } catch {
+      setPages((prev) => ({
+        ...prev,
+        [targetUrl]: {
+          kind: 'error',
+          requestedUrl: targetUrl,
+          finalUrl: targetUrl,
+          host: extractHost(targetUrl),
+          isHttps: targetUrl.startsWith('https://'),
+          status: null,
+          title: extractHost(targetUrl) || 'Network error',
+          navLinks: [],
+          blocks: [],
+          searchResults: [],
+          error: 'Network error while loading this website.',
+        },
+      }));
+    } finally {
+      setLoadingPage(false);
+    }
+  };
+
   const navigateActiveTab = (rawInput: string) => {
     setAddressFocused(false);
     addressRef.current?.blur();
@@ -318,6 +442,12 @@ export function BrowserPreview({
       targetUrl = 'https://' + targetUrl.slice('http://'.length);
     }
     const label = resolved.kind === 'search' ? resolved.query : resolved.host;
+    const normalizedDestHost =
+      resolved.kind === 'url' ? resolved.host.trim().toLowerCase().replace(/^www\./, '') : '';
+    const hostDesktopRule = normalizedDestHost
+      ? sitePermissions.find((p) => p.host === normalizedDestHost && p.type === 'Desktop site')
+      : undefined;
+    const effectiveDesktop = hostDesktopRule ? hostDesktopRule.allowed : activeTab.isDesktopMode;
     setTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== activeTab.id) return tab;
@@ -327,6 +457,7 @@ export function BrowserPreview({
           ...tab,
           url: targetUrl,
           title: label,
+          isDesktopMode: effectiveDesktop,
           historyStack: nextStack,
           historyIndex: nextStack.length - 1,
           lastAccessedAt: Date.now(),
@@ -338,7 +469,155 @@ export function BrowserPreview({
       onRecordHistory(label, targetUrl, activeTab.isIncognito);
     }
     void inspectUrl(targetUrl);
+    void fetchLivePage(targetUrl, activeTab.id, effectiveDesktop);
   };
+
+  const getDefaultPermissionAllowed = (type: SitePermissionType): boolean => {
+    switch (type) {
+      case 'JavaScript':
+        return settings.javascriptEnabled;
+      case 'Cookies':
+        return settings.cookiesEnabled;
+      case 'Pop-ups':
+        return !settings.blockPopups;
+      case 'Autoplay':
+        return settings.autoplayMedia;
+      case 'Desktop site':
+        return settings.desktopSiteDefault;
+      case 'Location':
+      case 'Camera':
+      case 'Microphone':
+      case 'Notifications':
+        return false;
+    }
+  };
+
+  const getEffectivePermission = (host: string, type: SitePermissionType) => {
+    const normalized = host.trim().toLowerCase().replace(/^www\./, '');
+    const saved = sitePermissions.find((p) => p.host === normalized && p.type === type);
+    return {
+      allowed: saved ? saved.allowed : getDefaultPermissionAllowed(type),
+      isCustom: Boolean(saved),
+    };
+  };
+
+  const toggleDesktopSite = () => {
+    const nextMode = !activeTab.isDesktopMode;
+    setTabs((prev) =>
+      prev.map((tab) => (tab.id === activeTab.id ? { ...tab, isDesktopMode: nextMode } : tab))
+    );
+    if (!isHome && !activeTab.isIncognito) {
+      const host = extractHost(activeTab.url).trim().toLowerCase().replace(/^www\./, '');
+      if (host) {
+        onUpsertPermission(host, 'Desktop site', nextMode);
+      }
+    }
+    setNotice(nextMode ? 'Desktop site enabled for this tab.' : 'Mobile site view enabled for this tab.');
+    if (!isHome) {
+      void fetchLivePage(activeTab.url, activeTab.id, nextMode);
+    }
+  };
+
+  const openPermissionsOverlay = () => {
+    if (!isHome && !permHost) {
+      setPermHost(extractHost(activeTab.url).replace(/^www\./, ''));
+    }
+    setOverlay(overlay === 'permissions' ? 'none' : 'permissions');
+    setMenuOpen(false);
+    setShowSecurityPanel(false);
+  };
+
+  const askAiMode = async (
+    rawQuestion: string,
+    mode: AiModeTask = 'chat',
+    explicitPageContext?: AiPageContext
+  ) => {
+    const question = rawQuestion.trim();
+    if (!question) return;
+    setOverlay('ai');
+    setMenuOpen(false);
+    setShowSecurityPanel(false);
+
+    const contextToSend = explicitPageContext ?? attachedAiPage ?? undefined;
+    if (explicitPageContext) {
+      setAttachedAiPage(explicitPageContext);
+    }
+
+    const turnId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const priorHistory = aiTurns
+      .filter((t) => !t.loading && !t.error && t.answer)
+      .slice(-6)
+      .map((t) => ({ question: t.question, answer: t.answer }));
+
+    setAiTurns((prev) => [
+      ...prev,
+      { id: turnId, question, sources: [], loading: true, mode },
+    ]);
+
+    try {
+      const res = await fetch('/api/ai-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: question,
+          mode,
+          history: priorHistory,
+          ...(contextToSend ? { pageContext: contextToSend } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        answer?: string;
+        sources?: AiSource[];
+        model?: string;
+        error?: string;
+      };
+      if (!res.ok || !body.answer) {
+        throw new Error(body.error || 'AI Mode could not answer this question right now.');
+      }
+      setAiTurns((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                answer: body.answer,
+                sources: body.sources ?? [],
+                model: body.model,
+                loading: false,
+              }
+            : t
+        )
+      );
+    } catch (err) {
+      setAiTurns((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                loading: false,
+                error: err instanceof Error ? err.message : 'AI Mode request failed.',
+              }
+            : t
+        )
+      );
+    }
+  };
+
+  const summarizeActivePage = () => {
+    const context = extractPageContext(currentPage);
+    if (!context) {
+      setNotice('Load a readable webpage first to summarize it with AI Mode.');
+      return;
+    }
+    void askAiMode(`Summarize this page: ${context.title}`, 'summarize', context);
+  };
+
+  const voice = useVoiceSearch((spokenText) => {
+    if (overlay === 'ai') {
+      void askAiMode(spokenText);
+    } else {
+      navigateActiveTab(spokenText);
+    }
+  });
 
   const goHistoryStep = (delta: -1 | 1) => {
     const nextIdx = activeTab.historyIndex + delta;
@@ -350,14 +629,15 @@ export function BrowserPreview({
           ? {
               ...tab,
               url: targetUrl,
-              title: targetUrl === HOME_URL ? 'New Tab' : extractHost(targetUrl) || targetUrl,
+              title: targetUrl === HOME_URL ? 'New Tab' : pages[targetUrl]?.title || extractHost(targetUrl) || targetUrl,
               historyIndex: nextIdx,
             }
           : tab
       )
     );
-    if (targetUrl !== HOME_URL && !inspection[targetUrl]) {
-      void inspectUrl(targetUrl);
+    if (targetUrl !== HOME_URL) {
+      if (!inspection[targetUrl]) void inspectUrl(targetUrl);
+      if (!pages[targetUrl]) void fetchLivePage(targetUrl, activeTab.id, activeTab.isDesktopMode);
     }
   };
 
@@ -588,11 +868,35 @@ export function BrowserPreview({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setOverlay(overlay === 'permissions' ? 'none' : 'permissions')}
+            onClick={() => setOverlay(overlay === 'ai' ? 'none' : 'ai')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              overlay === 'ai'
+                ? 'border-blue-600 bg-blue-700 text-white'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI Mode</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleDesktopSite}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab.isDesktopMode
+                ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            <span>{activeTab.isDesktopMode ? 'Desktop Site: On' : 'Desktop Site'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={openPermissionsOverlay}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Permissions</span>
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Site Controls</span>
           </button>
           <button
             type="button"
@@ -690,12 +994,13 @@ export function BrowserPreview({
               onClick={() => {
                 if (!isHome) {
                   void inspectUrl(activeTab.url);
+                  void fetchLivePage(activeTab.url, activeTab.id, activeTab.isDesktopMode);
                 }
               }}
               aria-label="Refresh"
               className="p-2 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${inspectingUrl ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${inspectingUrl || loadingPage ? 'animate-spin' : ''}`} />
             </button>
           </div>
 
@@ -755,6 +1060,39 @@ export function BrowserPreview({
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={voice.start}
+                aria-label="Voice search"
+                title="Voice search"
+                className={`shrink-0 cursor-pointer p-1.5 rounded-full transition-colors ${
+                  voice.listening
+                    ? 'bg-red-600 text-white'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const q = addressInput.trim();
+                  if (q && q !== activeTab.url) {
+                    void askAiMode(q);
+                  } else {
+                    setOverlay(overlay === 'ai' ? 'none' : 'ai');
+                  }
+                }}
+                aria-label="AI Mode"
+                title="Ask AI Mode"
+                className={`shrink-0 cursor-pointer p-1.5 rounded-full transition-colors ${
+                  overlay === 'ai'
+                    ? 'bg-blue-700 text-white'
+                    : 'hover:bg-blue-50 dark:hover:bg-slate-800 text-blue-700 dark:text-blue-400'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
               {!isHome && !addressFocused && (
                 <button
                   type="button"
@@ -835,6 +1173,13 @@ export function BrowserPreview({
                 {!isHome && (
                   <>
                     <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                    {currentPage && currentPage.kind !== 'error' && (
+                      <MenuButton
+                        onClick={summarizeActivePage}
+                        icon={Sparkles}
+                        label="Summarize Page (AI)"
+                      />
+                    )}
                     <MenuButton onClick={copyCurrentUrl} icon={Copy} label="Copy Link" />
                     <MenuButton onClick={shareCurrentPage} icon={Share2} label="Share Page" />
                     <MenuButton
@@ -875,16 +1220,55 @@ export function BrowserPreview({
                   label="Downloads"
                   count={downloads.length}
                 />
-                <MenuButton
+                <button
+                  type="button"
                   onClick={() => {
-                    setOverlay('permissions');
+                    toggleDesktopSite();
                     setMenuOpen(false);
                   }}
-                  icon={ShieldCheck}
-                  label="Site Permissions"
+                  className="w-full px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Monitor className="w-4 h-4 opacity-70" />
+                    <span>Desktop site</span>
+                  </span>
+                  <span
+                    className={`w-4 h-4 rounded border flex items-center justify-center ${
+                      activeTab.isDesktopMode
+                        ? 'bg-blue-700 border-blue-700 text-white'
+                        : 'border-slate-400 dark:border-slate-600'
+                    }`}
+                  >
+                    {activeTab.isDesktopMode && <Check className="w-3 h-3" />}
+                  </span>
+                </button>
+                <MenuButton
+                  onClick={openPermissionsOverlay}
+                  icon={SlidersHorizontal}
+                  label="Site Controls"
                   count={sitePermissions.length}
                 />
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                {onOpenAccount && (
+                  <MenuButton
+                    onClick={() => {
+                      setMenuOpen(false);
+                      if (user) {
+                        onOpenAccount();
+                      } else if (onOpenAuth) {
+                        onOpenAuth('signin');
+                      } else {
+                        onOpenAccount();
+                      }
+                    }}
+                    icon={UserCircle2}
+                    label={
+                      user
+                        ? profile?.displayName || user.displayName || 'Account'
+                        : 'Sign in / Create Account'
+                    }
+                  />
+                )}
                 <MenuButton
                   onClick={() => {
                     setOverlay('settings');
@@ -899,38 +1283,125 @@ export function BrowserPreview({
 
           {showSecurityPanel && (
             <div
-              className={`absolute left-4 top-13 z-40 w-[min(380px,calc(100%-2rem))] rounded-xl border shadow-lg p-4 text-sm space-y-2 ${
+              className={`absolute left-4 top-13 z-40 w-[min(390px,calc(100%-2rem))] max-h-[75vh] overflow-y-auto rounded-xl border shadow-lg p-4 text-sm space-y-3 ${
                 isIncognito
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold">
-                  {isHome
-                    ? 'Internal home screen'
-                    : activeTab.url.startsWith('https://')
-                      ? 'HTTPS URL scheme'
-                      : 'Unencrypted HTTP scheme'}
-                </span>
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">
+                    {isHome
+                      ? 'Internal home screen'
+                      : activeTab.url.startsWith('https://')
+                        ? 'Connection is HTTPS'
+                        : 'Connection is HTTP (unencrypted)'}
+                  </div>
+                  {!isHome && (
+                    <div className={`text-xs font-mono truncate ${subtleText}`}>
+                      {extractHost(activeTab.url)}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowSecurityPanel(false)}
-                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+
+              {!isHome && (
+                <>
+                  <div className="flex items-center justify-between gap-3 py-2 border-t border-slate-200 dark:border-slate-800">
+                    <div>
+                      <div className="text-xs font-medium">Desktop site</div>
+                      <div className={`text-[11px] ${subtleText}`}>Request desktop layout &amp; User-Agent</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={activeTab.isDesktopMode}
+                      onClick={toggleDesktopSite}
+                      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                        activeTab.isDesktopMode ? 'bg-blue-700' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white transition-transform ${
+                          activeTab.isDesktopMode ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-2 border-t border-slate-200 dark:border-slate-800">
+                    <span className="text-xs font-medium">Text size</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ textSizePercent: Math.max(80, settings.textSizePercent - 5) })}
+                        className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        −
+                      </button>
+                      <span className="w-11 text-center text-xs tabular-nums font-medium">
+                        {settings.textSizePercent}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ textSizePercent: Math.min(150, settings.textSizePercent + 5) })}
+                        className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 py-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">Site Controls</span>
+                      <span className={`text-[11px] ${subtleText}`}>This site</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(['Location', 'Camera', 'Microphone', 'Pop-ups', 'Notifications', 'Autoplay', 'JavaScript', 'Cookies'] as SitePermissionType[]).map((type) => {
+                        const host = extractHost(activeTab.url).replace(/^www\./, '');
+                        const eff = getEffectivePermission(host, type);
+                        return (
+                          <div key={type} className="flex items-center justify-between gap-2 text-xs">
+                            <span className="flex items-center gap-1.5">
+                              <span>{type}</span>
+                              {eff.isCustom && (
+                                <span className={`text-[10px] ${subtleText}`}>(custom)</span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpsertPermission(host, type, !eff.allowed)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer ${
+                                eff.allowed
+                                  ? 'border-blue-600/40 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {eff.allowed ? 'Allowed' : 'Blocked'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
               {isHome ? (
                 <p className={`text-xs leading-relaxed ${subtleText}`}>
                   No remote website is loaded on this tab. Invalid SSL certificates are always blocked in the Android WebView implementation, and third-party tracker blocking runs locally.
                 </p>
               ) : currentInspection ? (
-                <dl className="text-xs space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
-                  <div className="flex justify-between gap-3">
-                    <dt className={subtleText}>Host</dt>
-                    <dd className="font-mono truncate">{currentInspection.host}</dd>
-                  </div>
+                <dl className="text-xs space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div className="flex justify-between gap-3">
                     <dt className={subtleText}>Reachable</dt>
                     <dd className="tabular-nums">
@@ -947,24 +1418,49 @@ export function BrowserPreview({
                     <dt className={subtleText}>HSTS header</dt>
                     <dd>{currentInspection.hstsEnabled ? 'Present' : 'Not detected'}</dd>
                   </div>
-                  <div className="flex justify-between gap-3">
-                    <dt className={subtleText}>Content-Type</dt>
-                    <dd className="font-mono truncate max-w-[200px]">
-                      {currentInspection.contentType ?? 'Not reported'}
-                    </dd>
-                  </div>
                 </dl>
               ) : (
-                <p className={`text-xs ${subtleText}`}>
-                  {inspectingUrl ? 'Checking live response headers...' : 'Click Refresh to inspect response headers.'}
+                <p className={`text-xs pt-1 border-t border-slate-200 dark:border-slate-800 ${subtleText}`}>
+                  {inspectingUrl ? 'Checking connection details...' : 'Click Refresh to check connection details.'}
                 </p>
               )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                {!isHome ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPages((prev) => {
+                        const next = { ...prev };
+                        delete next[activeTab.url];
+                        return next;
+                      });
+                      setShowSecurityPanel(false);
+                      void inspectUrl(activeTab.url);
+                      void fetchLivePage(activeTab.url, activeTab.id, activeTab.isDesktopMode);
+                      setNotice('Cleared cached copy and reloaded page.');
+                    }}
+                    className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                  >
+                    Reload fresh
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={openPermissionsOverlay}
+                  className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  All site controls
+                </button>
+              </div>
             </div>
           )}
         </div>
 
         {/* Optional Bookmarks Quick Bar on Desktop/Tablet */}
-        {deviceFrame !== 'phone' && !isIncognito && bookmarks.length > 0 && overlay === 'none' && (
+        {deviceFrame !== 'phone' && !isIncognito && settings.showBookmarksBar && bookmarks.length > 0 && overlay === 'none' && (
           <div className={`hidden sm:flex items-center gap-3 px-4 py-1.5 border-b text-xs overflow-x-auto ${barSurface}`}>
             {bookmarks.slice(0, 8).map((bm) => (
               <button
@@ -977,6 +1473,57 @@ export function BrowserPreview({
                 <span>{bm.title}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Loading Progress Indicator */}
+        {loadingPage && (
+          <div className="h-0.5 w-full bg-blue-100 dark:bg-blue-950 overflow-hidden">
+            <div className="h-full w-2/5 bg-blue-600 dark:bg-blue-400 animate-pulse" />
+          </div>
+        )}
+
+        {/* Voice Search Live Listening Banner */}
+        {(voice.listening || voice.error) && (
+          <div
+            className={`px-4 py-2.5 text-xs border-b flex flex-wrap items-center justify-between gap-3 ${
+              voice.error
+                ? 'bg-red-50 dark:bg-red-950/50 text-red-900 dark:text-red-200 border-red-200 dark:border-red-900'
+                : 'bg-blue-50 dark:bg-blue-950/60 text-blue-950 dark:text-blue-100 border-blue-200 dark:border-blue-900'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  voice.error ? 'bg-red-600' : 'bg-red-500 animate-pulse'
+                }`}
+              />
+              <span className="font-medium truncate">
+                {voice.error
+                  ? voice.error
+                  : voice.transcript
+                    ? `"${voice.transcript}"`
+                    : 'Listening... speak your search or question'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {voice.listening && (
+                <button
+                  type="button"
+                  onClick={voice.stop}
+                  className="px-2.5 py-1 rounded-md bg-blue-700 text-white font-medium cursor-pointer"
+                >
+                  Done
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={voice.error ? voice.clearError : voice.cancel}
+                className="px-2 py-1 font-medium hover:underline cursor-pointer"
+              >
+                {voice.error ? 'Dismiss' : 'Cancel'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -995,7 +1542,35 @@ export function BrowserPreview({
           className="flex-1 overflow-y-auto flex flex-col"
           style={{ fontSize: `${settings.textSizePercent}%` }}
         >
-          {overlay === 'tabs' ? (
+          {overlay === 'ai' ? (
+            <AiModeView
+              turns={aiTurns}
+              isIncognito={isIncognito}
+              activePage={
+                currentPage && currentPage.kind !== 'error'
+                  ? {
+                      title: currentPage.title || currentPage.host,
+                      url: currentPage.finalUrl || currentPage.requestedUrl,
+                      host: currentPage.host,
+                    }
+                  : undefined
+              }
+              attachedPage={attachedAiPage}
+              onDetachPage={() => setAttachedAiPage(null)}
+              onSummarizePage={summarizeActivePage}
+              onAsk={(q, mode) => void askAiMode(q, mode)}
+              onNewChat={() => {
+                setAiTurns([]);
+                setAttachedAiPage(null);
+              }}
+              onOpenUrl={(url) => navigateActiveTab(url)}
+              onVoiceStart={voice.start}
+              onBackHome={() => {
+                setOverlay('none');
+                goHome();
+              }}
+            />
+          ) : overlay === 'tabs' ? (
             <div className="p-5 sm:p-6 space-y-5 flex-1">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
@@ -1381,20 +1956,25 @@ export function BrowserPreview({
               )}
             </div>
           ) : overlay === 'permissions' ? (
-            <div className="p-5 sm:p-6 space-y-6 flex-1 max-w-3xl">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xl font-semibold">Website Permissions</h2>
+            <div className="p-5 sm:p-6 space-y-7 flex-1 max-w-3xl">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold">Site Controls &amp; Permissions</h2>
+                  <p className={`text-xs mt-0.5 ${subtleText}`}>
+                    Global defaults and per-website overrides for Desktop site, privacy, and device access.
+                  </p>
+                </div>
                 <div className="flex items-center gap-3">
                   {sitePermissions.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
                         onClearPermissions();
-                        setNotice('All site permission rules reset.');
+                        setNotice('All site control overrides reset.');
                       }}
                       className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
                     >
-                      Reset All
+                      Reset Overrides
                     </button>
                   )}
                   <button
@@ -1407,77 +1987,155 @@ export function BrowserPreview({
                 </div>
               </div>
 
-              <form onSubmit={handlePermissionSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <input
-                  type="text"
-                  value={permHost}
-                  onChange={(e) => setPermHost(e.target.value)}
-                  placeholder="example.org"
-                  className="sm:col-span-5 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono"
-                />
-                <select
-                  value={permType}
-                  onChange={(e) => setPermType(e.target.value as SitePermissionType)}
-                  className="sm:col-span-3 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="Location">Location</option>
-                  <option value="Camera">Camera</option>
-                  <option value="Microphone">Microphone</option>
-                </select>
-                <select
-                  value={permAllowed ? 'allow' : 'block'}
-                  onChange={(e) => setPermAllowed(e.target.value === 'allow')}
-                  className="sm:col-span-2 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="block">Block</option>
-                  <option value="allow">Allow</option>
-                </select>
-                <button
-                  type="submit"
-                  className="sm:col-span-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
-                >
-                  Save
-                </button>
-              </form>
-
-              {sitePermissions.length === 0 ? (
-                <p className={`py-8 text-sm ${subtleText}`}>
-                  No saved permission rules. Add a site above to preview the rule table synced to Room on Android.
-                </p>
-              ) : (
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Global Defaults
+                </h3>
                 <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
-                  {sitePermissions.map((perm) => (
-                    <div key={perm.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium font-mono truncate">{perm.host}</div>
-                        <div className={`text-xs ${subtleText}`}>
-                          {perm.type} · {perm.allowed ? 'Allowed' : 'Blocked'}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onUpsertPermission(perm.host, perm.type, !perm.allowed)}
-                          className="px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
-                        >
-                          {perm.allowed ? 'Block' : 'Allow'}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Delete rule"
-                          onClick={() => onDeletePermission(perm.id)}
-                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4 text-slate-500" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                  <ToggleRow
+                    label="Desktop site mode by default"
+                    description="New tabs and sites without a custom override request desktop layout"
+                    checked={settings.desktopSiteDefault}
+                    onChange={(v) => onUpdateSettings({ desktopSiteDefault: v })}
+                  />
+                  <ToggleRow
+                    label="Allow JavaScript"
+                    description="Default script permission for websites"
+                    checked={settings.javascriptEnabled}
+                    onChange={(v) => onUpdateSettings({ javascriptEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Allow cookies"
+                    description="Keep sites signed in for normal browsing tabs"
+                    checked={settings.cookiesEnabled}
+                    onChange={(v) => onUpdateSettings({ cookiesEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Block pop-ups & unsolicited redirects"
+                    description="Stop automatic windows opened without user tap"
+                    checked={settings.blockPopups}
+                    onChange={(v) => onUpdateSettings({ blockPopups: v })}
+                  />
+                  <ToggleRow
+                    label="Allow media autoplay"
+                    description="Let websites play audio or video automatically without tapping"
+                    checked={settings.autoplayMedia}
+                    onChange={(v) => onUpdateSettings({ autoplayMedia: v })}
+                  />
                 </div>
-              )}
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                    Per-Site Overrides ({sitePermissions.length})
+                  </h3>
+                  {sitePermissions.length > 0 && (
+                    <input
+                      type="text"
+                      value={permFilter}
+                      onChange={(e) => setPermFilter(e.target.value)}
+                      placeholder="Filter by domain..."
+                      className="px-3 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                    />
+                  )}
+                </div>
+
+                <form onSubmit={handlePermissionSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <input
+                    type="text"
+                    value={permHost}
+                    onChange={(e) => setPermHost(e.target.value)}
+                    placeholder="example.org"
+                    className="sm:col-span-5 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono"
+                  />
+                  <select
+                    value={permType}
+                    onChange={(e) => setPermType(e.target.value as SitePermissionType)}
+                    className="sm:col-span-3 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    {SITE_PERMISSION_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={permAllowed ? 'allow' : 'block'}
+                    onChange={(e) => setPermAllowed(e.target.value === 'allow')}
+                    className="sm:col-span-2 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="block">Block / Off</option>
+                    <option value="allow">Allow / On</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="sm:col-span-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </form>
+
+                {sitePermissions.filter((p) => !permFilter.trim() || p.host.includes(permFilter.trim().toLowerCase())).length === 0 ? (
+                  <p className={`py-6 text-sm ${subtleText}`}>
+                    {sitePermissions.length === 0
+                      ? 'No saved per-site overrides yet. Toggle Desktop site or add a domain rule above.'
+                      : 'No site overrides match your filter.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                    {sitePermissions
+                      .filter((p) => !permFilter.trim() || p.host.includes(permFilter.trim().toLowerCase()))
+                      .map((perm) => (
+                        <div key={perm.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium font-mono truncate">{perm.host}</div>
+                            <div className={`text-xs ${subtleText}`}>
+                              {perm.type} ·{' '}
+                              {perm.type === 'Desktop site'
+                                ? perm.allowed
+                                  ? 'Desktop layout'
+                                  : 'Mobile layout'
+                                : perm.allowed
+                                  ? 'Allowed'
+                                  : 'Blocked'}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onUpsertPermission(perm.host, perm.type, !perm.allowed)}
+                              className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
+                                perm.allowed
+                                  ? 'border-blue-600/40 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-300 dark:border-slate-700'
+                              }`}
+                            >
+                              {perm.type === 'Desktop site'
+                                ? perm.allowed
+                                  ? 'On'
+                                  : 'Off'
+                                : perm.allowed
+                                  ? 'Allowed'
+                                  : 'Blocked'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Delete rule"
+                              onClick={() => onDeletePermission(perm.id)}
+                              className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4 text-slate-500" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
             </div>
           ) : overlay === 'settings' ? (
-            <div className="p-5 sm:p-6 space-y-6 flex-1 max-w-3xl">
+            <div className="p-5 sm:p-6 space-y-8 flex-1 max-w-3xl">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-xl font-semibold">Browser Settings</h2>
                 <button
@@ -1489,181 +2147,306 @@ export function BrowserPreview({
                 </button>
               </div>
 
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
-                <SettingRow label="Default search engine" description="Used when typing keywords in the address bar">
-                  <select
-                    value={settings.searchEngine}
-                    onChange={(e) => onUpdateSettings({ searchEngine: e.target.value as BrowserSettings['searchEngine'] })}
-                    className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    {SEARCH_ENGINES.map((engine) => (
-                      <option key={engine.id} value={engine.id}>
-                        {engine.name}
-                      </option>
-                    ))}
-                  </select>
-                </SettingRow>
+              {/* General */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  General
+                </h3>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                  <SettingRow label="Default search engine" description="Used when typing keywords in the address bar">
+                    <select
+                      value={settings.searchEngine}
+                      onChange={(e) => onUpdateSettings({ searchEngine: e.target.value as BrowserSettings['searchEngine'] })}
+                      className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      {SEARCH_ENGINES.map((engine) => (
+                        <option key={engine.id} value={engine.id}>
+                          {engine.name}
+                        </option>
+                      ))}
+                    </select>
+                  </SettingRow>
 
-                <SettingRow label="Theme" description="Applies to the companion interface and browser preview">
-                  <select
-                    value={settings.themeMode}
-                    onChange={(e) => onUpdateSettings({ themeMode: e.target.value as ThemeMode })}
-                    className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <option value="light">Light</option>
-                    <option value="dark">Dark</option>
-                    <option value="system">Follow system</option>
-                  </select>
-                </SettingRow>
+                  <SettingRow label="Theme" description="Applies to the companion interface and browser view">
+                    <select
+                      value={settings.themeMode}
+                      onChange={(e) => onUpdateSettings({ themeMode: e.target.value as ThemeMode })}
+                      className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="light">Light</option>
+                      <option value="dark">Dark</option>
+                      <option value="system">Follow system</option>
+                    </select>
+                  </SettingRow>
 
-                <SettingRow label="Homepage" description="Enter osei://home or an https:// address">
-                  <input
-                    type="text"
-                    value={settings.homepageUrl}
-                    onChange={(e) => onUpdateSettings({ homepageUrl: e.target.value })}
-                    className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
-                  />
-                </SettingRow>
+                  <SettingRow label="Homepage" description="Enter osei://home or an https:// address">
+                    <input
+                      type="text"
+                      value={settings.homepageUrl}
+                      onChange={(e) => onUpdateSettings({ homepageUrl: e.target.value })}
+                      className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                    />
+                  </SettingRow>
 
-                <SettingRow label="Default download folder" description="Configured on Android via DownloadManager">
-                  <input
-                    type="text"
-                    value={settings.downloadDirectory}
-                    onChange={(e) => onUpdateSettings({ downloadDirectory: e.target.value })}
-                    className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
-                  />
-                </SettingRow>
-
-                <SettingRow label="Text size" description={`${settings.textSizePercent}% preview scale`}>
-                  <input
-                    type="range"
-                    min={85}
-                    max={125}
-                    step={5}
-                    value={settings.textSizePercent}
-                    onChange={(e) => onUpdateSettings({ textSizePercent: Number(e.target.value) })}
-                    className="w-32 accent-blue-700"
-                  />
-                </SettingRow>
-
-                <ToggleRow
-                  label="Block known trackers & ad scripts"
-                  description="Local third-party domain filter inside Android WebView"
-                  checked={settings.blockTrackers}
-                  onChange={(v) => onUpdateSettings({ blockTrackers: v })}
-                />
-                <ToggleRow
-                  label="Upgrade HTTP links to HTTPS"
-                  description="Automatically prefer encrypted connections"
-                  checked={settings.httpsUpgradeEnabled}
-                  onChange={(v) => onUpdateSettings({ httpsUpgradeEnabled: v })}
-                />
-                <ToggleRow
-                  label="Desktop site mode by default"
-                  description="Android WebView uses a desktop User-Agent for new tabs"
-                  checked={settings.desktopSiteDefault}
-                  onChange={(v) => onUpdateSettings({ desktopSiteDefault: v })}
-                />
-                <ToggleRow
-                  label="Allow JavaScript"
-                  description="Required for most modern web applications"
-                  checked={settings.javascriptEnabled}
-                  onChange={(v) => onUpdateSettings({ javascriptEnabled: v })}
-                />
-                <ToggleRow
-                  label="Block third-party cookies"
-                  description="Recommended default for cross-site privacy"
-                  checked={settings.blockThirdPartyCookies}
-                  onChange={(v) => onUpdateSettings({ blockThirdPartyCookies: v })}
-                />
-                <ToggleRow
-                  label="Send Do Not Track & GPC headers"
-                  description="Included on Android WebView requests"
-                  checked={settings.doNotTrack}
-                  onChange={(v) => onUpdateSettings({ doNotTrack: v })}
-                />
-                <ToggleRow
-                  label="Block unsafe downloads"
-                  description="Warn on executables, APKs, and unencrypted HTTP files"
-                  checked={settings.blockUnsafeDownloads}
-                  onChange={(v) => onUpdateSettings({ blockUnsafeDownloads: v })}
-                />
-                <ToggleRow
-                  label="Save browsing history"
-                  description="Normal tabs only; private tabs never record history"
-                  checked={settings.saveHistory}
-                  onChange={(v) => onUpdateSettings({ saveHistory: v })}
-                />
-
-                <div className="py-4 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-sm font-medium">Website permissions</div>
-                    <div className={`text-xs ${subtleText}`}>
-                      {sitePermissions.length} saved rule{sitePermissions.length === 1 ? '' : 's'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOverlay('permissions')}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
-                  >
-                    Manage
-                  </button>
+                  <SettingRow label="Default download folder" description="Configured on Android via DownloadManager">
+                    <input
+                      type="text"
+                      value={settings.downloadDirectory}
+                      onChange={(e) => onUpdateSettings({ downloadDirectory: e.target.value })}
+                      className="w-56 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                    />
+                  </SettingRow>
                 </div>
+              </div>
 
-                <div className="py-4 space-y-3">
+              {/* Display & Accessibility */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Display &amp; Accessibility
+                </h3>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                  <ToggleRow
+                    label="Desktop site mode by default"
+                    description="New tabs request desktop User-Agent & layout automatically"
+                    checked={settings.desktopSiteDefault}
+                    onChange={(v) => onUpdateSettings({ desktopSiteDefault: v })}
+                  />
+                  <ToggleRow
+                    label="Show bookmarks bar"
+                    description="Display quick bookmark links beneath the address bar on wider screens"
+                    checked={settings.showBookmarksBar}
+                    onChange={(v) => onUpdateSettings({ showBookmarksBar: v })}
+                  />
+                  <ToggleRow
+                    label="Wide page layout"
+                    description="Expand live article and website content across wider viewports"
+                    checked={settings.wideReaderLayout}
+                    onChange={(v) => onUpdateSettings({ wideReaderLayout: v })}
+                  />
+                  <SettingRow label="Text size" description={`${settings.textSizePercent}% scale across pages`}>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={80}
+                        max={150}
+                        step={5}
+                        value={settings.textSizePercent}
+                        onChange={(e) => onUpdateSettings({ textSizePercent: Number(e.target.value) })}
+                        className="w-32 accent-blue-700"
+                      />
+                      {settings.textSizePercent !== 100 && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ textSizePercent: 100 })}
+                          className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </SettingRow>
+                </div>
+              </div>
+
+              {/* Privacy & Security */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Privacy &amp; Security
+                </h3>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                  <ToggleRow
+                    label="Block known trackers & ad scripts"
+                    description="Local third-party domain filter inside Android WebView"
+                    checked={settings.blockTrackers}
+                    onChange={(v) => onUpdateSettings({ blockTrackers: v })}
+                  />
+                  <ToggleRow
+                    label="Upgrade HTTP links to HTTPS"
+                    description="Automatically prefer encrypted connections"
+                    checked={settings.httpsUpgradeEnabled}
+                    onChange={(v) => onUpdateSettings({ httpsUpgradeEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Allow JavaScript"
+                    description="Required for most modern web applications"
+                    checked={settings.javascriptEnabled}
+                    onChange={(v) => onUpdateSettings({ javascriptEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Allow cookies"
+                    description="Keep you signed in on websites in normal tabs"
+                    checked={settings.cookiesEnabled}
+                    onChange={(v) => onUpdateSettings({ cookiesEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Block third-party cookies"
+                    description="Recommended default for cross-site privacy"
+                    checked={settings.blockThirdPartyCookies}
+                    onChange={(v) => onUpdateSettings({ blockThirdPartyCookies: v })}
+                  />
+                  <ToggleRow
+                    label="Block pop-ups & unsolicited redirects"
+                    description="Prevent websites from opening unrequested windows"
+                    checked={settings.blockPopups}
+                    onChange={(v) => onUpdateSettings({ blockPopups: v })}
+                  />
+                  <ToggleRow
+                    label="Allow media autoplay"
+                    description="Allow websites to play video or audio automatically"
+                    checked={settings.autoplayMedia}
+                    onChange={(v) => onUpdateSettings({ autoplayMedia: v })}
+                  />
+                  <ToggleRow
+                    label="Send Do Not Track & GPC headers"
+                    description="Included on Android WebView requests"
+                    checked={settings.doNotTrack}
+                    onChange={(v) => onUpdateSettings({ doNotTrack: v })}
+                  />
+                  <ToggleRow
+                    label="Block unsafe downloads"
+                    description="Warn on executables, APKs, and unencrypted HTTP files"
+                    checked={settings.blockUnsafeDownloads}
+                    onChange={(v) => onUpdateSettings({ blockUnsafeDownloads: v })}
+                  />
+                  <ToggleRow
+                    label="Save browsing history"
+                    description="Normal tabs only; private tabs never record history"
+                    checked={settings.saveHistory}
+                    onChange={(v) => onUpdateSettings({ saveHistory: v })}
+                  />
+                </div>
+              </div>
+
+              {/* Site Controls & Data */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Site Controls &amp; Data
+                </h3>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                  <div className="py-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium">Website permissions &amp; Desktop site overrides</div>
+                      <div className={`text-xs ${subtleText}`}>
+                        {sitePermissions.length} custom rule{sitePermissions.length === 1 ? '' : 's'} saved
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openPermissionsOverlay}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
+
+                  <div className="py-4 space-y-3">
+                    <div>
+                      <div className="text-sm font-medium">Clear local browsing data</div>
+                      <div className={`text-xs ${subtleText}`}>Remove selected items stored in this browser.</div>
+                    </div>
+                    <div className="flex flex-wrap gap-4 text-sm">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearOpts.history}
+                          onChange={(e) => setClearOpts((o) => ({ ...o, history: e.target.checked }))}
+                          className="accent-blue-700"
+                        />
+                        <span>History</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearOpts.bookmarks}
+                          onChange={(e) => setClearOpts((o) => ({ ...o, bookmarks: e.target.checked }))}
+                          className="accent-blue-700"
+                        />
+                        <span>Bookmarks</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearOpts.downloads}
+                          onChange={(e) => setClearOpts((o) => ({ ...o, downloads: e.target.checked }))}
+                          className="accent-blue-700"
+                        />
+                        <span>Download list</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearOpts.permissions}
+                          onChange={(e) => setClearOpts((o) => ({ ...o, permissions: e.target.checked }))}
+                          className="accent-blue-700"
+                        />
+                        <span>Site controls</span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearOpts.cache}
+                          onChange={(e) => setClearOpts((o) => ({ ...o, cache: e.target.checked }))}
+                          className="accent-blue-700"
+                        />
+                        <span>Cached pages</span>
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearBrowsingData(clearOpts);
+                        if (clearOpts.cache) {
+                          setPages({});
+                          setInspection({});
+                        }
+                        setNotice('Selected local browsing data cleared.');
+                      }}
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                    >
+                      Clear Selected Data
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Reset & About */}
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+                <div className="py-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-medium">Clear local preview data</div>
-                    <div className={`text-xs ${subtleText}`}>Remove selected items stored in this browser preview.</div>
+                    <div className="text-sm font-medium">Reset browser settings</div>
+                    <div className={`text-xs ${subtleText}`}>Restore search engine, privacy, and display settings to defaults</div>
                   </div>
-                  <div className="flex flex-wrap gap-4 text-sm">
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={clearOpts.history}
-                        onChange={(e) => setClearOpts((o) => ({ ...o, history: e.target.checked }))}
-                        className="accent-blue-700"
-                      />
-                      <span>History</span>
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={clearOpts.bookmarks}
-                        onChange={(e) => setClearOpts((o) => ({ ...o, bookmarks: e.target.checked }))}
-                        className="accent-blue-700"
-                      />
-                      <span>Bookmarks</span>
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={clearOpts.downloads}
-                        onChange={(e) => setClearOpts((o) => ({ ...o, downloads: e.target.checked }))}
-                        className="accent-blue-700"
-                      />
-                      <span>Download list</span>
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={clearOpts.permissions}
-                        onChange={(e) => setClearOpts((o) => ({ ...o, permissions: e.target.checked }))}
-                        className="accent-blue-700"
-                      />
-                      <span>Site permissions</span>
-                    </label>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClearBrowsingData(clearOpts);
-                      setNotice('Selected local browsing data cleared.');
-                    }}
-                    className="px-4 py-2 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                  >
-                    Clear Selected Data
-                  </button>
+                  {confirmResetSettings ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetSettings();
+                          setConfirmResetSettings(false);
+                          setNotice('All browser settings restored to defaults.');
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetSettings(false)}
+                        className="text-xs font-medium cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetSettings(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Defaults</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="py-4 space-y-1">
@@ -1699,7 +2482,7 @@ export function BrowserPreview({
                   className="space-y-2.5"
                 >
                   <div
-                    className={`flex items-center gap-3 h-12 px-5 rounded-full border transition-colors ${
+                    className={`flex items-center gap-2.5 h-12 pl-5 pr-2 rounded-full border transition-colors ${
                       isIncognito
                         ? 'bg-slate-900 border-slate-700 focus-within:border-blue-400'
                         : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 focus-within:border-blue-600'
@@ -1711,8 +2494,43 @@ export function BrowserPreview({
                       value={homeQuery}
                       onChange={(e) => setHomeQuery(e.target.value)}
                       placeholder={`Search with ${currentSearchEngine.name} or enter website URL`}
-                      className="w-full bg-transparent text-sm focus:outline-none placeholder:text-slate-400"
+                      className="w-full min-w-0 bg-transparent text-sm focus:outline-none placeholder:text-slate-400"
                     />
+                    <button
+                      type="button"
+                      onClick={voice.start}
+                      aria-label="Voice search"
+                      title="Voice search"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        voice.listening
+                          ? 'bg-red-600 text-white'
+                          : isIncognito
+                            ? 'hover:bg-slate-800 text-slate-300'
+                            : 'hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = homeQuery.trim();
+                        if (q) {
+                          setHomeQuery('');
+                          void askAiMode(q);
+                        } else {
+                          setOverlay('ai');
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium shrink-0 cursor-pointer transition-colors ${
+                        isIncognito
+                          ? 'bg-slate-800 hover:bg-slate-700 text-blue-300'
+                          : 'bg-blue-50 dark:bg-blue-950/70 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI Mode</span>
+                    </button>
                   </div>
                   <div className="flex items-center justify-end gap-2 px-2">
                     <label htmlFor="home-search-engine" className={`text-xs ${subtleText}`}>
@@ -1838,27 +2656,19 @@ export function BrowserPreview({
               </div>
             </div>
           ) : (
-            /* Active Webpage View — no iframe wrapper, no HTTP diagnostic report */
-            <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
-              <div className="max-w-md w-full text-center space-y-4">
-                <OseiLogo size={48} incognito={isIncognito} />
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                  {activeTab.title || extractHost(activeTab.url)}
-                </h2>
-                <p className={`text-sm leading-relaxed ${subtleText}`}>
-                  Live websites load directly inside the native Android WebView in the compiled Osei Browser app. This web companion cannot run Android WebView inside a desktop browser tab.
-                </p>
-                <div className="flex items-center justify-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={goHome}
-                    className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
-                  >
-                    Back to Home
-                  </button>
-                </div>
-              </div>
-            </div>
+            <LiveWebView
+              url={activeTab.url}
+              page={currentPage}
+              loading={loadingPage}
+              isIncognito={isIncognito}
+              wideLayout={settings.wideReaderLayout}
+              onNavigate={navigateActiveTab}
+              onRetry={() => {
+                void inspectUrl(activeTab.url);
+                void fetchLivePage(activeTab.url, activeTab.id, activeTab.isDesktopMode);
+              }}
+              onGoHome={goHome}
+            />
           )}
         </div>
 

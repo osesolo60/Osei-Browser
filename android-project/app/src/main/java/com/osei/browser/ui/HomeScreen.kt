@@ -1,5 +1,6 @@
 package com.osei.browser.ui
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,14 +52,12 @@ import com.osei.browser.components.OseiLogo
 import com.osei.browser.database.HistoryEntity
 import com.osei.browser.domain.QuickShortcut
 import com.osei.browser.domain.SearchEngine
-import android.os.Build
 import com.osei.browser.security.PrivateBrowsingPolicy
 import com.osei.browser.security.UrlValidator
 
 @Composable
 fun HomeScreen(
     isIncognito: Boolean,
-    isIsolatedPrivateProcess: Boolean = false,
     searchEngine: SearchEngine,
     shortcuts: List<QuickShortcut>,
     recentHistory: List<HistoryEntity>,
@@ -66,7 +65,8 @@ fun HomeScreen(
     onSubmitQuery: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onViewHistory: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isIsolatedPrivateProcess: Boolean = false
 ) {
     var query by remember { mutableStateOf("") }
     var engineMenuExpanded by remember { mutableStateOf(false) }

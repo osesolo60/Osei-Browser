@@ -1,6 +1,6 @@
 {
   "name": "Osei Browser",
   "description": "Complete Android web browser project (Kotlin, Jetpack Compose, Material 3, Room, WebView) with an interactive browser preview, source explorer, and APK build guide.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

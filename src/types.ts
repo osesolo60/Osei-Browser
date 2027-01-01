@@ -61,7 +61,28 @@ export interface ShortcutItem {
   monogram: string;
 }
 
-export type SitePermissionType = 'Location' | 'Camera' | 'Microphone';
+export type SitePermissionType =
+  | 'Location'
+  | 'Camera'
+  | 'Microphone'
+  | 'Pop-ups'
+  | 'Notifications'
+  | 'Autoplay'
+  | 'JavaScript'
+  | 'Cookies'
+  | 'Desktop site';
+
+export const SITE_PERMISSION_TYPES: SitePermissionType[] = [
+  'Location',
+  'Camera',
+  'Microphone',
+  'Pop-ups',
+  'Notifications',
+  'Autoplay',
+  'JavaScript',
+  'Cookies',
+  'Desktop site',
+];
 
 export interface SitePermissionItem {
   id: string;
@@ -77,6 +98,9 @@ export interface BrowserSettings {
   themeMode: ThemeMode;
   downloadDirectory: string;
   desktopSiteDefault: boolean;
+  showBookmarksBar: boolean;
+  wideReaderLayout: boolean;
+  autoplayMedia: boolean;
   textSizePercent: number;
   javascriptEnabled: boolean;
   cookiesEnabled: boolean;
@@ -101,6 +125,80 @@ export interface UrlInspectionResult {
   error?: string;
 }
 
+export type PageInlineNode =
+  | { type: 'text'; text: string }
+  | { type: 'bold'; text: string }
+  | { type: 'italic'; text: string }
+  | { type: 'code'; text: string }
+  | { type: 'link'; text: string; href: string };
+
+export type PageBlock =
+  | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
+  | { type: 'paragraph'; inlines: PageInlineNode[] }
+  | { type: 'list'; ordered: boolean; items: PageInlineNode[][] }
+  | { type: 'blockquote'; text: string }
+  | { type: 'code'; text: string }
+  | { type: 'image'; src: string; alt: string; href?: string }
+  | { type: 'linkCard'; title: string; href: string; description?: string; image?: string; host?: string };
+
+export interface PageLinkItem {
+  text: string;
+  href: string;
+}
+
+export interface SearchResultItem {
+  title: string;
+  url: string;
+  host: string;
+  snippet: string;
+}
+
+export interface RenderedPage {
+  kind: 'page' | 'search' | 'error';
+  requestedUrl: string;
+  finalUrl: string;
+  host: string;
+  isHttps: boolean;
+  status: number | null;
+  title: string;
+  siteName?: string;
+  description?: string;
+  faviconUrl?: string;
+  heroImageUrl?: string;
+  navLinks: PageLinkItem[];
+  blocks: PageBlock[];
+  searchQuery?: string;
+  searchEngineUsed?: string;
+  searchResults: SearchResultItem[];
+  blockedBySite?: boolean;
+  error?: string;
+}
+
+export type AiModeTask = 'chat' | 'summarize' | 'explain' | 'write';
+
+export interface AiPageContext {
+  title: string;
+  url: string;
+  text: string;
+}
+
+export interface AiSource {
+  title: string;
+  url: string;
+  host: string;
+}
+
+export interface AiTurn {
+  id: string;
+  question: string;
+  answer?: string;
+  sources: AiSource[];
+  loading: boolean;
+  error?: string;
+  mode?: AiModeTask;
+  model?: string;
+}
+
 export interface AndroidFileEntry {
   path: string;
   size: number;
@@ -117,4 +215,4 @@ export interface AndroidFilesPayload {
   files: AndroidFileEntry[];
 }
 
-export type AppSection = 'browser' | 'source' | 'architecture' | 'build';
+export type AppSection = 'browser' | 'source' | 'architecture' | 'build' | 'account';

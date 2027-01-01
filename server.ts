@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { fetchAndParsePage, isBlockedHostname, isPrivateOrBlockedIp } from './pageFetcher.ts';
+import { GroqServiceError, runGroqChat } from './groqService.ts';
+import type { AiModeTask, AiPageContext } from './src/types';
 
 const PORT = 3000;
 const ANDROID_ROOT = path.resolve(process.cwd(), 'android-project');
@@ -75,45 +78,6 @@ function collectAndroidFiles(dir: string, acc: ProjectFileEntry[] = []): Project
   return acc.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-function isPrivateOrBlockedIp(ip: string): boolean {
-  const family = net.isIP(ip);
-  if (family === 4) {
-    const parts = ip.split('.').map(Number);
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-  if (family === 6) {
-    const normalized = ip.toLowerCase();
-    if (normalized === '::1' || normalized === '::') return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
-    if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) {
-      return true;
-    }
-    if (normalized.startsWith('::ffff:')) {
-      const v4 = normalized.slice(7);
-      if (net.isIP(v4) === 4) return isPrivateOrBlockedIp(v4);
-    }
-    return false;
-  }
-  return true;
-}
-
-function isBlockedHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return (
-    lower === 'localhost' ||
-    lower.endsWith('.localhost') ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal') ||
-    lower === 'metadata.google.internal'
-  );
-}
 
 async function startServer() {
   const app = express();
@@ -294,6 +258,80 @@ async function startServer() {
         hstsEnabled: false,
         contentType: null,
         error: message,
+      });
+    }
+  });
+
+  // Live SSRF-hardened webpage & search result reader (no iframe, no raw HTML injection)
+  app.get('/api/fetch-page', async (req, res) => {
+    const rawUrl = req.query.url;
+    const desktop = req.query.desktop === '1';
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      res.status(400).json({ error: 'Provide a URL to load.' });
+      return;
+    }
+    const page = await fetchAndParsePage(rawUrl, desktop);
+    res.json(page);
+  });
+
+  // AI Mode endpoint powered by Groq Chat Completions (server-side GROQ_API_KEY only)
+  const ALLOWED_AI_MODES = new Set<AiModeTask>(['chat', 'summarize', 'explain', 'write']);
+
+  app.post('/api/ai-search', async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const rawMode = typeof req.body?.mode === 'string' ? req.body.mode : 'chat';
+    const mode: AiModeTask = ALLOWED_AI_MODES.has(rawMode as AiModeTask)
+      ? (rawMode as AiModeTask)
+      : 'chat';
+
+    const history = Array.isArray(req.body?.history)
+      ? req.body.history
+          .filter(
+            (item: unknown): item is { question: string; answer?: string } =>
+              typeof item === 'object' &&
+              item !== null &&
+              typeof (item as { question?: unknown }).question === 'string'
+          )
+          .slice(-6)
+          .map((item: { question: string; answer?: string }) => ({
+            question: item.question.slice(0, 4000),
+            answer: typeof item.answer === 'string' ? item.answer.slice(0, 4000) : undefined,
+          }))
+      : [];
+
+    let pageContext: AiPageContext | undefined;
+    if (typeof req.body?.pageContext === 'object' && req.body.pageContext !== null) {
+      const rawCtx = req.body.pageContext as Record<string, unknown>;
+      const text = typeof rawCtx.text === 'string' ? rawCtx.text.trim() : '';
+      if (text) {
+        pageContext = {
+          title: typeof rawCtx.title === 'string' ? rawCtx.title.slice(0, 200) : '',
+          url: typeof rawCtx.url === 'string' ? rawCtx.url.slice(0, 500) : '',
+          text: text.slice(0, 12000),
+        };
+      }
+    }
+
+    if (!query) {
+      res.status(400).json({ error: 'Enter or speak a question for AI Mode.' });
+      return;
+    }
+
+    if (query.length > 4000) {
+      res.status(400).json({ error: 'Prompt is too long (maximum 4,000 characters).' });
+      return;
+    }
+
+    try {
+      const result = await runGroqChat({ query, history, mode, pageContext });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof GroqServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({
+        error: 'AI Mode could not reach Groq right now. Please try again.',
       });
     }
   });
