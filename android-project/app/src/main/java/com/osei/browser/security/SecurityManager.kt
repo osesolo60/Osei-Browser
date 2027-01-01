@@ -56,7 +56,7 @@ object SecurityManager {
         // in local JVM unit tests, where Android SDK methods are not implemented.
         val dispositionFilename = contentDisposition
             ?.let { disposition ->
-                Regex("""filename\\*?=(?:UTF-8''|\\")?([^";]+)""", RegexOption.IGNORE_CASE)
+                Regex("""filename\*?=(?:UTF-8''|")?([^";]+)""", RegexOption.IGNORE_CASE)
                     .find(disposition)?.groupValues?.getOrNull(1)?.trim()?.trim('"')
             }
             ?.takeIf { it.isNotBlank() }
