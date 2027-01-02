@@ -141,6 +141,8 @@ fun BrowserScreen(
 
     val webViewCache = remember { mutableStateMapOf<String, WebView>() }
     val lastNavigationTokens = remember { mutableStateMapOf<String, Long>() }
+    // Plain remembered map: do not trigger Compose recomposition when caching applied WebView settings.
+    val appliedWebViewSettings = remember { mutableMapOf<String, Triple<com.osei.browser.domain.BrowserSettings, Boolean, Boolean>>() }
     val activeWebView = webViewCache[activeTab.id]
 
     var showFindBar by remember { mutableStateOf(false) }
@@ -224,6 +226,7 @@ fun BrowserScreen(
         val staleIds = webViewCache.keys.filterNot { it in openIds }
         staleIds.forEach { staleId ->
             lastNavigationTokens.remove(staleId)
+            appliedWebViewSettings.remove(staleId)
             webViewCache.remove(staleId)?.destroy()
         }
     }
@@ -234,6 +237,7 @@ fun BrowserScreen(
                 exitFullscreenVideo()
             }
             lastNavigationTokens.clear()
+            appliedWebViewSettings.clear()
             webViewCache.values.forEach { it.destroy() }
             webViewCache.clear()
         }
@@ -846,13 +850,21 @@ fun BrowserScreen(
                             cached
                         },
                         update = { webView ->
-                            OseiWebViewFactory.applySettings(
-                                webView = webView,
-                                isIncognito = activeTab.isIncognito,
-                                isIsolatedPrivateProcess = uiState.isIsolatedPrivateProcess,
-                                settings = currentSettings,
-                                desktopMode = activeTab.isDesktopMode
+                            val settingsKey = Triple(
+                                currentSettings,
+                                activeTab.isIncognito,
+                                activeTab.isDesktopMode
                             )
+                            if (appliedWebViewSettings[activeTab.id] != settingsKey) {
+                                OseiWebViewFactory.applySettings(
+                                    webView = webView,
+                                    isIncognito = activeTab.isIncognito,
+                                    isIsolatedPrivateProcess = uiState.isIsolatedPrivateProcess,
+                                    settings = currentSettings,
+                                    desktopMode = activeTab.isDesktopMode
+                                )
+                                appliedWebViewSettings[activeTab.id] = settingsKey
+                            }
                             // Only issue a fresh loadUrl when navigationToken changes so redirects
                             // (e.g., google.com -> www.google.com/?...) never reload in a loop.
                             val previousToken = lastNavigationTokens[activeTab.id]
