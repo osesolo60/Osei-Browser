@@ -80,6 +80,7 @@ object OseiWebViewFactory {
         val initialSettings = settingsProvider()
         // Prevent infinite http->https->http redirect loops on HTTP-only hosts
         val upgradedHosts = mutableSetOf<String>()
+        var lastProgressBucket = -1
 
         fun handleNavigationUrl(
             view: WebView,
@@ -257,7 +258,13 @@ object OseiWebViewFactory {
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    callbacks.onProgressChanged(newProgress)
+                    // Avoid recomposing the whole browser for every 1% progress update.
+                    // Ten-percent milestones keep the progress indicator responsive without UI churn.
+                    val bucket = (newProgress.coerceIn(0, 100) / 10)
+                    if (bucket != lastProgressBucket || newProgress >= 100) {
+                        lastProgressBucket = bucket
+                        callbacks.onProgressChanged(newProgress)
+                    }
                 }
 
                 override fun onReceivedTitle(view: WebView, title: String?) {
