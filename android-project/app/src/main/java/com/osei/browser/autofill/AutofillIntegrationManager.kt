@@ -136,20 +136,23 @@ object AutofillIntegrationManager {
     }
 
     fun openIdentityDocsSettings(context: Context): AutofillLaunchOutcome {
-        val candidates = buildList {
-            context.packageManager.getLaunchIntentForPackage(GOOGLE_WALLET_PACKAGE)?.let { intent ->
-                add("Google Wallet" to intent)
-            }
-            if (Build.VERSION.SDK_INT >= 26) {
-                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
-            }
+        // Android's general Autofill settings are not an identity-document provider.
+        // Only open Google Wallet when the app is actually installed and launchable.
+        val walletIntent = runCatching {
+            context.packageManager.getLaunchIntentForPackage(GOOGLE_WALLET_PACKAGE)
+        }.getOrNull()
+
+        if (walletIntent != null) {
+            val launched = launchFirstResolvable(
+                context,
+                listOf("Google Wallet" to walletIntent)
+            )
+            if (launched != null) return launched
         }
 
-        launchFirstResolvable(context, candidates)?.let { return it }
-
         return AutofillLaunchOutcome.Unavailable(
-            title = "Identity docs not supported locally",
-            message = "No supported digital ID or identity document provider is available on this device. Osei Browser never fakes or stores identity documents locally."
+            title = "Digital ID provider not available",
+            message = "No supported digital identity provider was found on this device. Google Wallet or digital ID features may also depend on your country, device, and the ID issuer. Android Autofill Settings only manage form autofill; they do not provide digital ID support. Osei Browser does not create, verify, or store identity documents."
         )
     }
 
