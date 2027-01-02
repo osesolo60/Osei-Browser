@@ -1,6 +1,7 @@
 package com.osei.browser.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 
 class AccountViewModel(application: Application) : AndroidViewModel(application) {
@@ -54,6 +56,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
 
     private val _successMessage = MutableStateFlow<String?>(null)
     val successMessage: StateFlow<String?> = _successMessage.asStateFlow()
+
+    private val _resendCooldownSeconds = MutableStateFlow(0)
+    val resendCooldownSeconds: StateFlow<Int> = _resendCooldownSeconds.asStateFlow()
+    private var lastResendAttemptAt = 0L
 
     init {
         auth.addAuthStateListener { firebaseAuth ->
@@ -143,14 +149,36 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resendVerification() {
+        if (_resendCooldownSeconds.value > 0 || _loading.value) return
+        val current = auth.currentUser
+        if (current == null) {
+            _errorMessage.value = "Please sign in before requesting an email verification link."
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             clearMessages()
+            lastResendAttemptAt = SystemClock.elapsedRealtime()
+            _resendCooldownSeconds.value = 60
+            launch {
+                while (_resendCooldownSeconds.value > 0) {
+                    delay(1_000)
+                    _resendCooldownSeconds.value = (_resendCooldownSeconds.value - 1).coerceAtLeast(0)
+                }
+            }
             try {
-                auth.currentUser?.sendEmailVerification()?.await()
-                _successMessage.value = "Verification email resent."
+                current.sendEmailVerification().await()
+                _successMessage.value = "Verification email sent. Check your inbox and spam folder."
             } catch (e: Exception) {
-                _errorMessage.value = e.localizedMessage ?: "Could not send verification email."
+                val detail = (e.message ?: e.localizedMessage ?: "").lowercase()
+                _errorMessage.value = if (
+                    detail.contains("too many") || detail.contains("blocked all requests") ||
+                    detail.contains("unusual activity") || detail.contains("quota")
+                ) {
+                    "Firebase has temporarily limited verification requests from this device. Please wait before trying again; do not keep tapping Resend."
+                } else {
+                    "Could not send the verification email. Please try again after the cooldown."
+                }
             } finally {
                 _loading.value = false
             }
@@ -226,6 +254,7 @@ fun AccountScreen(
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
     val success by viewModel.successMessage.collectAsState()
+    val resendCooldown by viewModel.resendCooldownSeconds.collectAsState()
 
     var mode by remember { mutableStateOf<AuthMode>(AuthMode.SIGN_IN) }
 
@@ -452,8 +481,12 @@ fun AccountScreen(
                                 }
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    OutlinedButton(onClick = { viewModel.resendVerification() }, modifier = Modifier.height(32.dp)) {
-                                        Text("Resend", fontSize = 11.sp)
+                                    OutlinedButton(
+                                        onClick = { viewModel.resendVerification() },
+                                        enabled = !loading && resendCooldown == 0,
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text(if (resendCooldown > 0) "Resend (${resendCooldown}s)" else "Resend", fontSize = 11.sp)
                                     }
                                     Button(onClick = { viewModel.refreshVerification {} }, modifier = Modifier.height(32.dp)) {
                                         Text("Check", fontSize = 11.sp)
