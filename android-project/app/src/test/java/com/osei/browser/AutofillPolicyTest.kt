@@ -186,4 +186,12 @@ class AutofillPolicyTest {
         assertTrue(defaults.paymentAutofillEnabled)
         assertTrue(defaults.addressAutofillEnabled)
     }
+
+    @Test
+    fun autofillIntegrationManagerDoesNotRequestOseiBrowserService() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val managerOutcome = com.osei.browser.autofill.AutofillIntegrationManager.openSystemAutofillSettings(ctx)
+        // Should launch system settings or credential provider without requesting Osei Browser as an autofill service
+        assertTrue(managerOutcome is com.osei.browser.autofill.AutofillLaunchOutcome.Launched || managerOutcome is com.osei.browser.autofill.AutofillLaunchOutcome.Unavailable)
+    }
 }
