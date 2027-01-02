@@ -59,6 +59,7 @@ const DEFAULT_SETTINGS: BrowserSettings = {
 };
 
 const DEFAULT_SHORTCUTS: ShortcutItem[] = [
+  { id: 'ais', title: 'Google AI Studio', url: 'https://aistudio.google.com', monogram: 'AI' },
   { id: 'wiki', title: 'Wikipedia', url: 'https://www.wikipedia.org', monogram: 'W' },
   { id: 'bbc', title: 'BBC News', url: 'https://www.bbc.com', monogram: 'B' },
   { id: 'gh', title: 'GitHub', url: 'https://github.com', monogram: 'G' },
@@ -66,7 +67,6 @@ const DEFAULT_SHORTCUTS: ShortcutItem[] = [
   { id: 'ddg', title: 'DuckDuckGo', url: 'https://duckduckgo.com', monogram: 'D' },
   { id: 'so', title: 'Stack Overflow', url: 'https://stackoverflow.com', monogram: 'S' },
   { id: 'ad', title: 'Android Dev', url: 'https://developer.android.com', monogram: 'A' },
-  { id: 'arc', title: 'Archive.org', url: 'https://archive.org', monogram: 'R' },
 ];
 
 function readJson<T>(key: string, fallback: T): T {

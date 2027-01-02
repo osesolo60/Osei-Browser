@@ -2179,6 +2179,52 @@ export function BrowserPreview({
                     </select>
                   </SettingRow>
 
+                  <SettingRow label="Theme wallpaper" description="Choose from wallpaper gallery or upload an image">
+                    <div className="flex flex-col gap-2.5 items-end">
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { name: 'None', url: '' },
+                          { name: 'Fluid Dark', url: '/src/assets/images/osei_browser_theme_bg_1798862039196.jpg' },
+                          { name: 'Emerald Forest', url: '/src/assets/images/osei_browser_theme_nature_1798862050615.jpg' },
+                          { name: 'Sunset Ocean', url: '/src/assets/images/osei_browser_theme_sunset_1798862060782.jpg' },
+                        ].map((item) => (
+                          <button
+                            key={item.name}
+                            type="button"
+                            onClick={() => onUpdateSettings({ customThemeWallpaper: item.url })}
+                            className={`px-2.5 py-1 text-xs rounded-lg border transition-colors cursor-pointer ${
+                              settings.customThemeWallpaper === item.url
+                                ? 'bg-blue-700 border-blue-700 text-white'
+                                : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {item.name}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                        <span>Upload image</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                onUpdateSettings({ customThemeWallpaper: reader.result });
+                                setNotice('Custom theme wallpaper uploaded successfully.');
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </SettingRow>
+
                   <SettingRow label="Homepage" description="Enter osei://home or an https:// address">
                     <input
                       type="text"

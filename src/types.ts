@@ -102,6 +102,7 @@ export interface BrowserSettings {
   wideReaderLayout: boolean;
   autoplayMedia: boolean;
   textSizePercent: number;
+  customThemeWallpaper?: string;
   javascriptEnabled: boolean;
   cookiesEnabled: boolean;
   blockThirdPartyCookies: boolean;
