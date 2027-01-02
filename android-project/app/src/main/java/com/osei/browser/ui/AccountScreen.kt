@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,19 +61,17 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             _userState.value = u
             if (u != null) {
                 viewModelScope.launch {
-                    val p = firestoreRepo.getProfile(u.uid)
-                    if (p != null) {
-                        _profileState.value = p
-                    } else {
-                        val newP = UserProfileData(
-                            uid = u.uid,
-                            displayName = u.displayName ?: u.email?.substringBefore('@') ?: "Osei User",
-                            email = u.email ?: "",
-                            photoURL = u.photoUrl?.toString() ?: ""
-                        )
-                        firestoreRepo.saveProfile(newP)
-                        _profileState.value = newP
-                    }
+                    val fallback = UserProfileData(
+                        uid = u.uid,
+                        displayName = u.displayName?.takeIf { it.isNotBlank() }
+                            ?: u.email?.substringBefore('@')
+                            ?: "Osei User",
+                        email = u.email ?: "",
+                        photoURL = u.photoUrl?.toString() ?: ""
+                    )
+                    val loaded = runCatching { firestoreRepo.ensureProfileExists(fallback) }
+                        .getOrElse { firestoreRepo.getProfile(u.uid) ?: fallback }
+                    _profileState.value = loaded
                 }
             } else {
                 _profileState.value = null
@@ -185,9 +185,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             clearMessages()
             try {
                 val current = _profileState.value
+                val safeDisplayName = displayName.trim().ifBlank {
+                    u.email?.substringBefore('@') ?: "Osei User"
+                }
                 val updated = UserProfileData(
                     uid = u.uid,
-                    displayName = displayName.trim(),
+                    displayName = safeDisplayName,
                     email = u.email ?: "",
                     photoURL = current?.photoURL ?: "",
                     bio = bio.trim(),
@@ -251,7 +254,7 @@ fun AccountScreen(
                 title = { Text(if (user == null) "Osei Browser Account" else "Account & Sync") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
             )
@@ -432,7 +435,7 @@ fun AccountScreen(
                             }
                         }
 
-                        Divider()
+                        HorizontalDivider()
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -512,7 +515,7 @@ fun AccountScreen(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Icon(Icons.Default.Logout, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Sign Out")
                 }

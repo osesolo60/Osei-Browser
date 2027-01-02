@@ -34,9 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.osei.browser.BuildConfig
+import com.osei.browser.autofill.AutofillIntegrationManager
+import com.osei.browser.autofill.AutofillPolicy
 import com.osei.browser.browser.BrowserViewModel
 import com.osei.browser.domain.BrowserSettings
 import com.osei.browser.domain.BrowserTab
@@ -49,9 +52,13 @@ import com.osei.browser.security.TrackerBlocker
 fun SettingsScreen(
     settings: BrowserSettings,
     viewModel: BrowserViewModel,
+    onOpenAutofillPasswords: () -> Unit = {},
     onOpenSitePermissions: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val autofillStatus = remember { AutofillIntegrationManager.inspectAutofillStatus(context) }
+    val providerSummary = AutofillPolicy.formatProviderSummary(autofillStatus, android.os.Build.VERSION.SDK_INT)
     var showEngineDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showHomepageDialog by remember { mutableStateOf(false) }
@@ -103,6 +110,15 @@ fun SettingsScreen(
                     title = "Default download location",
                     subtitle = settings.downloadDirectory,
                     onClick = { showDownloadDirDialog = true }
+                )
+            }
+
+            item { SectionHeader("Autofill and passwords") }
+            item {
+                ClickableSettingRow(
+                    title = "Autofill and passwords",
+                    subtitle = "Google Password Manager, Payments, Contact info, Identity docs, Travel · $providerSummary",
+                    onClick = onOpenAutofillPasswords
                 )
             }
 

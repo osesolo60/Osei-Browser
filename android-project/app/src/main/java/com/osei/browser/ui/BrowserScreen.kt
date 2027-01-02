@@ -23,32 +23,44 @@ import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -70,8 +82,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsCompat
@@ -80,17 +95,23 @@ import com.osei.browser.PrivateBrowserActivity
 import com.osei.browser.browser.BrowserUiState
 import com.osei.browser.browser.BrowserViewModel
 import com.osei.browser.browser.BrowserWebViewCallbacks
+import com.osei.browser.browser.CustomTabsLauncher
 import com.osei.browser.browser.OseiWebViewFactory
 import com.osei.browser.components.AddressBar
 import com.osei.browser.components.BottomToolbar
+import com.osei.browser.domain.GoogleSearchCategory
+import com.osei.browser.domain.GoogleSearchUrlBuilder
 import com.osei.browser.domain.PendingDownloadRequest
 import com.osei.browser.domain.PendingExternalAppRequest
 import com.osei.browser.domain.PendingSslErrorInfo
+import com.osei.browser.domain.SearchSourceLink
 import com.osei.browser.domain.SecurityState
 import com.osei.browser.domain.SitePermissionType
 import com.osei.browser.security.PrivateBrowsingPolicy
 import com.osei.browser.security.SecurityManager
 import com.osei.browser.security.UrlValidator
+import kotlinx.coroutines.delay
+import org.json.JSONArray
 
 private class RuntimePermissionCallbacks(
     val onGranted: () -> Unit,
@@ -101,11 +122,13 @@ private class RuntimePermissionCallbacks(
 fun BrowserScreen(
     uiState: BrowserUiState,
     viewModel: BrowserViewModel,
+    onOpenAiSearch: () -> Unit = {},
     onOpenTabs: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAccount: () -> Unit = {},
     onExitPrivateWindow: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -114,6 +137,7 @@ fun BrowserScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var menuExpanded by remember { mutableStateOf(false) }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var sourcesExpanded by remember { mutableStateOf(false) }
 
     val webViewCache = remember { mutableStateMapOf<String, WebView>() }
     val lastNavigationTokens = remember { mutableStateMapOf<String, Long>() }
@@ -158,14 +182,40 @@ fun BrowserScreen(
                 findQuery = ""
                 activeWebView?.clearMatches()
             }
-            activeWebView?.canGoBack() == true -> activeWebView.goBack()
+            activeWebView?.canGoBack() == true -> {
+                if (activeTab.errorDescription != null) {
+                    viewModel.clearActiveTabError()
+                }
+                activeWebView.goBack()
+            }
             !activeTab.isHome -> viewModel.goHome()
         }
+    }
+
+    LaunchedEffect(activeTab.id, activeTab.url) {
+        sourcesExpanded = false
     }
 
     LaunchedEffect(activeTab.id) {
         if (customVideoView != null) {
             exitFullscreenVideo()
+        }
+    }
+
+    LaunchedEffect(activeTab.id, activeTab.url, activeTab.isLoading) {
+        if (!activeTab.isHome &&
+            !activeTab.isLoading &&
+            activeTab.errorDescription == null &&
+            GoogleSearchUrlBuilder.detectCategoryFromUrl(activeTab.url) == GoogleSearchCategory.AI_MODE
+        ) {
+            delay(900)
+            webViewCache[activeTab.id]?.let { wv ->
+                extractAiModeSourceLinks(wv) { links ->
+                    if (links.isNotEmpty()) {
+                        viewModel.updateTabSourceLinks(activeTab.id, links)
+                    }
+                }
+            }
         }
     }
 
@@ -216,6 +266,19 @@ fun BrowserScreen(
         viewModel.clearStatusMessage()
     }
 
+    val customTabToolbarColor = MaterialTheme.colorScheme.surface.toArgb()
+
+    fun openInCustomTabs(url: String, securityState: SecurityState) {
+        CustomTabsLauncher.launch(
+            context = context,
+            url = url,
+            toolbarColorArgb = customTabToolbarColor,
+            securityState = securityState
+        ).onFailure { err ->
+            viewModel.notifyMessage(err.message ?: "Unable to open Chrome Custom Tabs.")
+        }
+    }
+
     fun launchPrivateTab() {
         if (!uiState.isIsolatedPrivateProcess &&
             PrivateBrowsingPolicy.isProcessIsolationSupported(Build.VERSION.SDK_INT)
@@ -241,15 +304,29 @@ fun BrowserScreen(
                             viewModel.submitAddress(it)
                         },
                         onReloadOrStop = {
-                            if (activeTab.isLoading) activeWebView?.stopLoading()
-                            else activeWebView?.reload()
+                            if (activeTab.isLoading) {
+                                activeWebView?.stopLoading()
+                            } else if (
+                                activeTab.errorDescription != null ||
+                                activeWebView == null ||
+                                activeWebView.url.isNullOrBlank()
+                            ) {
+                                viewModel.reloadActiveTab()
+                            } else {
+                                activeWebView.reload()
+                            }
                         },
                         onOpenTabs = onOpenTabs,
                         onOpenMenu = { menuExpanded = true },
-                        onSecurityClick = { showSecuritySheet = true }
+                        onSecurityClick = { showSecuritySheet = true },
+                        onOpenAiSearch = onOpenAiSearch
                     )
                     Box(modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 48.dp)) {
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(text = { Text("Google AI Mode") }, onClick = {
+                                menuExpanded = false
+                                onOpenAiSearch()
+                            })
                             DropdownMenuItem(text = { Text("New Tab") }, onClick = {
                                 menuExpanded = false
                                 viewModel.openInNewTab(isIncognito = uiState.isIsolatedPrivateProcess)
@@ -304,6 +381,12 @@ fun BrowserScreen(
                                         printManager.print("Osei Browser Print", adapter, PrintAttributes.Builder().build())
                                     }
                                 })
+                                if (CustomTabsLauncher.canLaunchUrl(activeTab.url, activeTab.securityState)) {
+                                    DropdownMenuItem(text = { Text("Open in Chrome Custom Tabs") }, onClick = {
+                                        menuExpanded = false
+                                        openInCustomTabs(activeTab.url, activeTab.securityState)
+                                    })
+                                }
                             }
                             DropdownMenuItem(
                                 text = { Text(if (activeTab.isDesktopMode) "Mobile site" else "Desktop site") },
@@ -336,10 +419,60 @@ fun BrowserScreen(
                                 menuExpanded = false
                                 onOpenDownloads()
                             })
+                            if (!uiState.isIsolatedPrivateProcess) {
+                                DropdownMenuItem(text = { Text("Account & Sync") }, onClick = {
+                                    menuExpanded = false
+                                    onOpenAccount()
+                                })
+                            }
                             DropdownMenuItem(text = { Text("Settings") }, onClick = {
                                 menuExpanded = false
                                 onOpenSettings()
                             })
+                        }
+                    }
+                }
+
+                val activeGoogleCategory = if (!activeTab.isHome && activeTab.errorDescription == null) {
+                    GoogleSearchUrlBuilder.detectCategoryFromUrl(activeTab.url)
+                } else {
+                    null
+                }
+                if (activeGoogleCategory != null) {
+                    Surface(color = MaterialTheme.colorScheme.surface) {
+                        Column {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(GoogleSearchCategory.entries) { category ->
+                                    FilterChip(
+                                        selected = activeGoogleCategory == category,
+                                        onClick = { viewModel.switchActiveGoogleCategory(category) },
+                                        leadingIcon = if (category == GoogleSearchCategory.AI_MODE) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AutoAwesome,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        label = {
+                                            Text(
+                                                text = category.label,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
                 }
@@ -405,7 +538,12 @@ fun BrowserScreen(
                 canGoBack = activeTab.canGoBack,
                 canGoForward = activeTab.canGoForward,
                 tabCount = uiState.totalTabCount,
-                onBack = { activeWebView?.goBack() },
+                onBack = {
+                    if (activeTab.errorDescription != null) {
+                        viewModel.clearActiveTabError()
+                    }
+                    activeWebView?.goBack()
+                },
                 onForward = { activeWebView?.goForward() },
                 onHome = {
                     showFindBar = false
@@ -434,9 +572,17 @@ fun BrowserScreen(
                     onSearchEngineSelected = { viewModel.setSearchEngine(it) },
                     onSubmitQuery = { viewModel.submitAddress(it) },
                     onOpenUrl = { viewModel.submitAddress(it) },
-                    onViewHistory = onOpenHistory
+                    onViewHistory = onOpenHistory,
+                    onOpenAiSearch = onOpenAiSearch,
+                    onSubmitCategorySearch = { q, category ->
+                        viewModel.submitGoogleCategorySearch(q, category)
+                    }
                 )
             } else if (activeTab.errorDescription != null) {
+                val canOpenCustomTab = CustomTabsLauncher.canLaunchUrl(activeTab.url, activeTab.securityState)
+                val isAiModeError =
+                    GoogleSearchUrlBuilder.detectCategoryFromUrl(activeTab.url) == GoogleSearchCategory.AI_MODE &&
+                        activeTab.securityState != SecurityState.SSL_ERROR
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -445,31 +591,54 @@ fun BrowserScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CloudOff,
+                        imageVector = if (isAiModeError) Icons.Outlined.AutoAwesome else Icons.Outlined.CloudOff,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = if (isAiModeError) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(48.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = if (activeTab.securityState == SecurityState.SSL_ERROR) {
-                            "Connection blocked for your security"
-                        } else {
-                            "This page couldn't be loaded"
+                        text = when {
+                            activeTab.securityState == SecurityState.SSL_ERROR ->
+                                "Connection blocked for your security"
+                            isAiModeError ->
+                                "Google AI Mode is unavailable"
+                            else ->
+                                "This page couldn't be loaded"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = activeTab.errorDescription,
+                        text = if (isAiModeError) {
+                            "${activeTab.errorDescription}\n\nYou can continue with ordinary Google Search or retry loading AI Mode."
+                        } else {
+                            activeTab.errorDescription
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(20.dp))
-                    Button(onClick = { viewModel.submitAddress(activeTab.url) }) {
-                        Text("Try again")
+                    if (isAiModeError) {
+                        Button(onClick = { viewModel.continueWithStandardGoogleSearch() }) {
+                            Text("Continue with Google Search")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = { viewModel.reloadActiveTab() }) {
+                            Text("Reload AI Mode")
+                        }
+                    } else {
+                        Button(onClick = { viewModel.reloadActiveTab() }) {
+                            Text("Reload")
+                        }
+                    }
+                    if (canOpenCustomTab) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = { openInCustomTabs(activeTab.url, activeTab.securityState) }) {
+                            Text("Open in Chrome Custom Tabs")
+                        }
                     }
                     TextButton(onClick = { viewModel.goHome() }) {
                         Text("Back to Home")
@@ -498,6 +667,13 @@ fun BrowserScreen(
                                         canGoForward: Boolean
                                     ) {
                                         viewModel.onWebPageFinished(activeTab.id, url, title, canGoBack, canGoForward)
+                                        if (GoogleSearchUrlBuilder.detectCategoryFromUrl(url) == GoogleSearchCategory.AI_MODE) {
+                                            webViewCache[activeTab.id]?.let { wv ->
+                                                extractAiModeSourceLinks(wv) { links ->
+                                                    viewModel.updateTabSourceLinks(activeTab.id, links)
+                                                }
+                                            }
+                                        }
                                     }
 
                                     override fun onVisitedHistoryUpdated(
@@ -693,6 +869,106 @@ fun BrowserScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                if (activeTab.searchSourceLinks.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { sourcesExpanded = !sourcesExpanded }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Public,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Website Sources (${activeTab.searchSourceLinks.size})",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (sourcesExpanded) {
+                                        Icons.Outlined.KeyboardArrowDown
+                                    } else {
+                                        Icons.Outlined.KeyboardArrowUp
+                                    },
+                                    contentDescription = if (sourcesExpanded) "Hide sources" else "Show sources"
+                                )
+                            }
+
+                            if (sourcesExpanded) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                ) {
+                                    items(activeTab.searchSourceLinks, key = { it.url }) { link ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    sourcesExpanded = false
+                                                    viewModel.submitAddress(link.url)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Public,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = link.title,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = link.host,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -842,4 +1118,68 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun extractAiModeSourceLinks(
+    webView: WebView,
+    onExtracted: (List<SearchSourceLink>) -> Unit
+) {
+    val script = """
+        (function() {
+          try {
+            var anchors = Array.prototype.slice.call(document.querySelectorAll('a[href]'));
+            var seen = {};
+            var results = [];
+            for (var i = 0; i < anchors.length; i++) {
+              var a = anchors[i];
+              var href = a.href || '';
+              if (!/^https?:\/\//i.test(href)) continue;
+              var u = new URL(href);
+              var host = (u.hostname || '').toLowerCase();
+              if (!host || host === 'google.com' || host.endsWith('.google.com') ||
+                  /(?:^|\.)google\.[a-z.]{2,6}$/.test(host) ||
+                  host === 'gstatic.com' || host.endsWith('.gstatic.com') ||
+                  host === 'googleusercontent.com' || host.endsWith('.googleusercontent.com')) {
+                continue;
+              }
+              if (seen[href]) continue;
+              seen[href] = true;
+              var label = (a.innerText || a.getAttribute('aria-label') || host).trim().replace(/\s+/g, ' ');
+              if (!label) label = host;
+              results.push({ title: label.slice(0, 120), url: href, host: host.replace(/^www\./, '') });
+              if (results.length >= 12) break;
+            }
+            return JSON.stringify(results);
+          } catch (e) {
+            return '[]';
+          }
+        })();
+    """.trimIndent()
+
+    webView.evaluateJavascript(script) { raw ->
+        val links = parseSourceLinksJson(raw)
+        onExtracted(links)
+    }
+}
+
+private fun parseSourceLinksJson(rawResult: String?): List<SearchSourceLink> {
+    if (rawResult.isNullOrBlank() || rawResult == "null") return emptyList()
+    val unquoted = if (rawResult.length >= 2 && rawResult.startsWith("\"") && rawResult.endsWith("\"")) {
+        runCatching { org.json.JSONTokener(rawResult).nextValue() as? String }.getOrNull() ?: return emptyList()
+    } else {
+        rawResult
+    }
+    return runCatching {
+        val array = JSONArray(unquoted)
+        buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val url = obj.optString("url")
+                if (!UrlValidator.isAllowedWebUrl(url)) continue
+                val host = obj.optString("host").ifBlank { UrlValidator.extractHost(url) }
+                val title = obj.optString("title").ifBlank { host }
+                add(SearchSourceLink(title = title, url = url, host = host))
+            }
+        }
+    }.getOrDefault(emptyList())
 }

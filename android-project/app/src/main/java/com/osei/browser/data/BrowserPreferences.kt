@@ -38,6 +38,10 @@ class BrowserPreferences(private val context: Context) {
         val HTTPS_ONLY_WARNINGS = booleanPreferencesKey("https_only_warnings")
         val BLOCK_UNSAFE_DOWNLOADS = booleanPreferencesKey("block_unsafe_downloads")
         val SAVE_HISTORY = booleanPreferencesKey("save_history")
+        val AUTOFILL_ENABLED = booleanPreferencesKey("autofill_enabled")
+        val PASSKEYS_ENABLED = booleanPreferencesKey("passkeys_enabled")
+        val PAYMENT_AUTOFILL_ENABLED = booleanPreferencesKey("payment_autofill_enabled")
+        val ADDRESS_AUTOFILL_ENABLED = booleanPreferencesKey("address_autofill_enabled")
         val SAVED_TABS_JSON = stringPreferencesKey("saved_normal_tabs_json")
         val SAVED_ACTIVE_TAB_ID = stringPreferencesKey("saved_active_tab_id")
     }
@@ -52,14 +56,18 @@ class BrowserPreferences(private val context: Context) {
             textZoomPercent = (prefs[Keys.TEXT_ZOOM_PERCENT] ?: 100).coerceIn(75, 200),
             javascriptEnabled = prefs[Keys.JAVASCRIPT_ENABLED] ?: true,
             cookiesEnabled = prefs[Keys.COOKIES_ENABLED] ?: true,
-            thirdPartyCookiesEnabled = prefs[Keys.THIRD_PARTY_COOKIES] ?: false,
+            thirdPartyCookiesEnabled = prefs[Keys.THIRD_PARTY_COOKIES] ?: true,
             blockPopups = prefs[Keys.BLOCK_POPUPS] ?: true,
             doNotTrack = prefs[Keys.DO_NOT_TRACK] ?: true,
             blockTrackers = prefs[Keys.BLOCK_TRACKERS] ?: true,
             httpsUpgradeEnabled = prefs[Keys.HTTPS_UPGRADE] ?: true,
             httpsOnlyWarnings = prefs[Keys.HTTPS_ONLY_WARNINGS] ?: true,
             blockUnsafeDownloads = prefs[Keys.BLOCK_UNSAFE_DOWNLOADS] ?: true,
-            saveHistory = prefs[Keys.SAVE_HISTORY] ?: true
+            saveHistory = prefs[Keys.SAVE_HISTORY] ?: true,
+            autofillEnabled = prefs[Keys.AUTOFILL_ENABLED] ?: true,
+            passkeysEnabled = prefs[Keys.PASSKEYS_ENABLED] ?: true,
+            paymentAutofillEnabled = prefs[Keys.PAYMENT_AUTOFILL_ENABLED] ?: true,
+            addressAutofillEnabled = prefs[Keys.ADDRESS_AUTOFILL_ENABLED] ?: true
         )
     }
 
@@ -125,6 +133,22 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setSaveHistory(enabled: Boolean) {
         context.browserDataStore.edit { it[Keys.SAVE_HISTORY] = enabled }
+    }
+
+    suspend fun setAutofillEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.AUTOFILL_ENABLED] = enabled }
+    }
+
+    suspend fun setPasskeysEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.PASSKEYS_ENABLED] = enabled }
+    }
+
+    suspend fun setPaymentAutofillEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.PAYMENT_AUTOFILL_ENABLED] = enabled }
+    }
+
+    suspend fun setAddressAutofillEnabled(enabled: Boolean) {
+        context.browserDataStore.edit { it[Keys.ADDRESS_AUTOFILL_ENABLED] = enabled }
     }
 
     suspend fun saveNormalTabs(tabsJson: String, activeTabId: String) {

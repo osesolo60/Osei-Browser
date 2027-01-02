@@ -99,6 +99,7 @@ data class BrowserTab(
     val errorDescription: String? = null,
     val isDesktopMode: Boolean = false,
     val blockedTrackerCount: Int = 0,
+    val searchSourceLinks: List<SearchSourceLink> = emptyList(),
     val navigationToken: Long = 0L,
     val lastAccessedAt: Long = System.currentTimeMillis()
 ) {
@@ -124,14 +125,18 @@ data class BrowserSettings(
     val textZoomPercent: Int = 100,
     val javascriptEnabled: Boolean = true,
     val cookiesEnabled: Boolean = true,
-    val thirdPartyCookiesEnabled: Boolean = false,
+    val thirdPartyCookiesEnabled: Boolean = true,
     val blockPopups: Boolean = true,
     val doNotTrack: Boolean = true,
     val blockTrackers: Boolean = true,
     val httpsUpgradeEnabled: Boolean = true,
     val httpsOnlyWarnings: Boolean = true,
     val blockUnsafeDownloads: Boolean = true,
-    val saveHistory: Boolean = true
+    val saveHistory: Boolean = true,
+    val autofillEnabled: Boolean = true,
+    val passkeysEnabled: Boolean = true,
+    val paymentAutofillEnabled: Boolean = true,
+    val addressAutofillEnabled: Boolean = true
 )
 
 data class PendingDownloadRequest(
@@ -164,4 +169,10 @@ data class OmniboxSuggestion(
     val title: String,
     val url: String,
     val source: String
+)
+
+data class SearchSourceLink(
+    val title: String,
+    val url: String,
+    val host: String
 )

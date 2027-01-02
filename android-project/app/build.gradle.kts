@@ -50,7 +50,6 @@ android {
             }
         }
         debug {
-            applicationIdSuffix = ".debug"
             isDebuggable = true
         }
     }
@@ -87,6 +86,15 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.lifecycle") {
+            useVersion(libs.versions.lifecycle.get())
+            because("Pin AndroidX Lifecycle to 2.10.0 for AGP 8.13.2 and compileSdk 36 compatibility")
+        }
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -105,6 +113,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.browser)
     implementation(libs.kotlinx.coroutines.android)
 
     // Firebase BoM and SDKs for Authentication and Firestore (targeting the same project as web app)

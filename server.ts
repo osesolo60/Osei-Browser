@@ -90,6 +90,9 @@ async function startServer() {
       const files = collectAndroidFiles(ANDROID_ROOT);
       const totalLines = files.reduce((sum, f) => sum + f.lines, 0);
       const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.json({
         root: 'android-project',
         packageName: 'com.osei.browser',
@@ -141,6 +144,9 @@ async function startServer() {
         return;
       }
       const content = fs.readFileSync(realTarget, 'utf8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.json({
         path: rel,
         size: stat.size,
@@ -174,6 +180,9 @@ async function startServer() {
         compression: 'DEFLATE',
         compressionOptions: { level: 6 },
       });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', 'attachment; filename="OseiBrowser-Android.zip"');
       res.setHeader('Content-Length', String(archive.length));

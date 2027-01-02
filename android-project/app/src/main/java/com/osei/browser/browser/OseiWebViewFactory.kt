@@ -5,12 +5,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -22,6 +24,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import com.osei.browser.autofill.AutofillPolicy
 import com.osei.browser.domain.BrowserSettings
 import com.osei.browser.domain.PendingDownloadRequest
 import com.osei.browser.domain.PendingExternalAppRequest
@@ -183,6 +186,9 @@ object OseiWebViewFactory {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    if (PrivateBrowsingPolicy.canMutateGlobalCookieSettings(isIncognito, isIsolatedPrivateProcess)) {
+                        runCatching { CookieManager.getInstance().flush() }
+                    }
                     callbacks.onPageFinished(
                         url = url,
                         title = view.title.orEmpty().ifBlank { UrlValidator.extractHost(url) },
@@ -227,10 +233,25 @@ object OseiWebViewFactory {
                 ) {
                     super.onReceivedError(view, request, error)
                     if (request.isForMainFrame) {
-                        val description = error.description?.toString()
+                        val description = error.description?.toString()?.takeIf { it.isNotBlank() }
                             ?: "Unable to load this webpage."
                         callbacks.onPageError(description)
                     }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: RenderProcessGoneDetail
+                ): Boolean {
+                    val crashed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail.didCrash()
+                    callbacks.onPageError(
+                        if (crashed) {
+                            "The webpage stopped unexpectedly. Reload to try again."
+                        } else {
+                            "The webpage was closed by the system to free memory. Reload to continue."
+                        }
+                    )
+                    return true
                 }
             }
 
@@ -398,11 +419,31 @@ object OseiWebViewFactory {
         desktopMode: Boolean
     ) {
         val ws = webView.settings
+        val allowAutofill = AutofillPolicy.shouldEnableWebViewAutofill(
+            isIncognitoTab = isIncognito,
+            isIsolatedPrivateProcess = isIsolatedPrivateProcess,
+            autofillSettingEnabled = settings.autofillEnabled
+        )
         ws.javaScriptEnabled = settings.javascriptEnabled
-        ws.domStorageEnabled = !isIncognito
-        ws.databaseEnabled = !isIncognito
+        // Enable DOM storage across normal and private tabs so client-rendered apps (e.g., ChatGPT) can boot;
+        // isolated private processes wipe WebStorage when the private session ends.
+        ws.domStorageEnabled = true
+        ws.databaseEnabled = !isIncognito || isIsolatedPrivateProcess
+        ws.loadsImagesAutomatically = true
         @Suppress("DEPRECATION")
-        ws.saveFormData = !isIncognito
+        ws.saveFormData = AutofillPolicy.shouldEnableSaveFormData(
+            isIncognitoTab = isIncognito,
+            isIsolatedPrivateProcess = isIsolatedPrivateProcess,
+            autofillSettingEnabled = settings.autofillEnabled,
+            addressAutofillEnabled = settings.addressAutofillEnabled
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.importantForAutofill = if (allowAutofill) {
+                View.IMPORTANT_FOR_AUTOFILL_YES
+            } else {
+                View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+        }
         ws.allowFileAccess = false
         ws.allowContentAccess = false
         @Suppress("DEPRECATION")
@@ -416,11 +457,15 @@ object OseiWebViewFactory {
         ws.setSupportZoom(true)
         ws.builtInZoomControls = true
         ws.displayZoomControls = false
-        // Responsive viewport works properly for mobile sites (Google, YouTube, Facebook) and desktop mode.
+        // Responsive viewport works properly for mobile sites (Google, YouTube, ChatGPT, BBC) and desktop mode.
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
         ws.textZoom = settings.textZoomPercent.coerceIn(75, 200)
-        ws.cacheMode = if (isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        ws.cacheMode = if (isIncognito && !isIsolatedPrivateProcess) {
+            WebSettings.LOAD_NO_CACHE
+        } else {
+            WebSettings.LOAD_DEFAULT
+        }
         ws.userAgentString = if (desktopMode) {
             DESKTOP_USER_AGENT
         } else {
@@ -431,15 +476,40 @@ object OseiWebViewFactory {
             WebSettingsCompat.setSafeBrowsingEnabled(ws, true)
         }
 
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            val passkeySupport = if (
+                AutofillPolicy.shouldEnableWebAuthnPasskeys(
+                    isIncognitoTab = isIncognito,
+                    isIsolatedPrivateProcess = isIsolatedPrivateProcess,
+                    autofillSettingEnabled = settings.autofillEnabled,
+                    passkeysEnabled = settings.passkeysEnabled
+                )
+            ) {
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+            } else {
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_NONE
+            }
+            WebSettingsCompat.setWebAuthenticationSupport(ws, passkeySupport)
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PAYMENT_REQUEST)) {
+            val allowPayments = AutofillPolicy.shouldEnablePaymentRequest(
+                isIncognitoTab = isIncognito,
+                isIsolatedPrivateProcess = isIsolatedPrivateProcess,
+                autofillSettingEnabled = settings.autofillEnabled,
+                paymentAutofillEnabled = settings.paymentAutofillEnabled
+            )
+            WebSettingsCompat.setPaymentRequestEnabled(ws, allowPayments)
+            WebSettingsCompat.setHasEnrolledInstrumentEnabled(ws, allowPayments)
+        }
+
         // Only mutate process-wide CookieManager when this process owns the session.
         if (PrivateBrowsingPolicy.canMutateGlobalCookieSettings(isIncognito, isIsolatedPrivateProcess)) {
             val cookieManager = CookieManager.getInstance()
             val acceptCookies = if (isIsolatedPrivateProcess) true else settings.cookiesEnabled
+            val acceptThirdPartyCookies = acceptCookies && settings.thirdPartyCookiesEnabled
             cookieManager.setAcceptCookie(acceptCookies)
-            cookieManager.setAcceptThirdPartyCookies(
-                webView,
-                if (isIsolatedPrivateProcess) false else settings.cookiesEnabled && settings.thirdPartyCookiesEnabled
-            )
+            cookieManager.setAcceptThirdPartyCookies(webView, acceptThirdPartyCookies)
         }
     }
 

@@ -19,6 +19,46 @@
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.REQUEST_SET_AUTOFILL_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.CREDENTIAL_PROVIDER" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.gms.credential.manager.ACTION_OPEN_CREDENTIAL_MANAGER" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.gms.account.settings.ACTION_PASSWORD_MANAGER" />
+        </intent>
+        <intent>
+            <action android:name="org.chromium.intent.action.PAY" />
+        </intent>
+        <intent>
+            <action android:name="org.chromium.intent.action.IS_READY_TO_PAY" />
+        </intent>
+        <intent>
+            <action android:name="org.chromium.intent.action.UPDATE_PAYMENT_DETAILS" />
+        </intent>
+        <package android:name="com.google.android.gms" />
+        <package android:name="com.google.android.apps.walletnfcrel" />
+    </queries>
+
     <application
         android:name=".OseiBrowserApplication"
         android:allowBackup="false"

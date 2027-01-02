@@ -55,6 +55,7 @@ export function LiveWebView({
   }
 
   if (page.kind === 'error') {
+    const isGoogleHomeBlock = /(?:^|\.)google\.[a-z.]{2,6}$/i.test(page.host);
     return (
       <div className="flex-1 flex items-center justify-center px-5 py-12">
         <div className={`max-w-lg w-full rounded-2xl border p-6 sm:p-8 text-center space-y-4 ${surface}`}>
@@ -65,11 +66,58 @@ export function LiveWebView({
             <h2 className="text-lg font-semibold break-words">{page.title || page.host || 'Unable to load page'}</h2>
             <p className={`text-sm leading-relaxed ${subtle}`}>{page.error}</p>
           </div>
+          {isGoogleHomeBlock && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const q = searchDraft.trim();
+                if (q) {
+                  onNavigate(q);
+                  setSearchDraft('');
+                }
+              }}
+              className="pt-1"
+            >
+              <div
+                className={`flex items-center gap-2 h-10 px-3.5 rounded-full border ${
+                  isIncognito
+                    ? 'bg-slate-950 border-slate-700 focus-within:border-blue-400'
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 focus-within:border-blue-600'
+                }`}
+              >
+                <Search className={`w-4 h-4 shrink-0 ${subtle}`} />
+                <input
+                  type="text"
+                  value={searchDraft}
+                  onChange={(e) => setSearchDraft(e.target.value)}
+                  placeholder="Search the web directly inside Osei Browser..."
+                  className="w-full bg-transparent text-sm focus:outline-none placeholder:text-slate-400"
+                />
+              </div>
+            </form>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            {page.blockedBySite && (page.finalUrl || url).startsWith('http') && (
+              <a
+                href={page.finalUrl || url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Open in Browser Tab</span>
+              </a>
+            )}
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg cursor-pointer ${
+                page.blockedBySite
+                  ? isIncognito
+                    ? 'border border-slate-700 hover:bg-slate-800'
+                    : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-blue-700 text-white hover:bg-blue-800'
+              }`}
             >
               <RotateCw className="w-4 h-4" />
               <span>Retry</span>
@@ -85,21 +133,6 @@ export function LiveWebView({
             >
               Back to Home
             </button>
-            {page.blockedBySite && (page.finalUrl || url).startsWith('http') && (
-              <a
-                href={page.finalUrl || url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border cursor-pointer ${
-                  isIncognito
-                    ? 'border-slate-700 text-blue-400 hover:bg-slate-800'
-                    : 'border-slate-300 dark:border-slate-700 text-blue-700 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <ExternalLink className="w-4 h-4" />
-                <span>Open in Browser Tab</span>
-              </a>
-            )}
           </div>
         </div>
       </div>
@@ -235,29 +268,61 @@ export function LiveWebView({
           </div>
         )}
 
-        <div className="space-y-4">
-          {page.blocks.map((block, index) => (
-            <BlockRenderer
-              key={`${block.type}-${index}`}
-              block={block}
-              isIncognito={isIncognito}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </div>
-
-        {page.blocks.length === 0 && !page.description && (
-          <div className={`rounded-xl border p-6 text-center space-y-2 ${surface}`}>
-            <p className={`text-sm ${subtle}`}>
-              This page relies primarily on client-side scripts to render its content.
-            </p>
-            <button
-              type="button"
-              onClick={onRetry}
-              className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              Try reloading
-            </button>
+        {page.blocks.length === 0 ? (
+          <div className={`rounded-2xl border p-6 space-y-4 ${surface}`}>
+            <div className="space-y-1.5">
+              <h2 className="text-base font-semibold">Interactive web application</h2>
+              <p className={`text-sm leading-relaxed ${subtle}`}>
+                {page.title || page.host} renders its workspace interactively using client-side JavaScript. Open it directly in a browser window for the full interactive experience, or install the native Android APK where it loads directly inside WebView.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {(page.finalUrl || url).startsWith('http') && (
+                <a
+                  href={page.finalUrl || url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Open {page.siteName || page.title || 'App'} in Browser Tab</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={onRetry}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border cursor-pointer ${
+                  isIncognito
+                    ? 'border-slate-700 hover:bg-slate-800'
+                    : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>Reload</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGoHome}
+                className={`px-4 py-2 text-sm font-medium rounded-lg border cursor-pointer ${
+                  isIncognito
+                    ? 'border-slate-700 hover:bg-slate-800'
+                    : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                Back to Home
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {page.blocks.map((block, index) => (
+              <BlockRenderer
+                key={`${block.type}-${index}`}
+                block={block}
+                isIncognito={isIncognito}
+                onNavigate={onNavigate}
+              />
+            ))}
           </div>
         )}
       </article>

@@ -240,7 +240,9 @@ export default function App() {
     ]);
 
     try {
-      const response = await fetch('/api/download-project');
+      const response = await fetch(`/api/download-project?ts=${Date.now()}`, {
+        cache: 'no-store',
+      });
       if (!response.ok) {
         throw new Error('Server failed to create project ZIP.');
       }

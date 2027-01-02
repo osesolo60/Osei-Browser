@@ -56,6 +56,20 @@ import { AiModeView } from './AiModeView';
 import { LiveWebView } from './LiveWebView';
 import { OseiLogo } from './OseiLogo';
 import type { AuthScreenMode } from './AuthModal';
+import themeFluidBg from '../assets/images/osei_browser_theme_bg_1798862039196.jpg';
+import themeForestBg from '../assets/images/osei_browser_theme_nature_1798862050615.jpg';
+import themeSunsetBg from '../assets/images/osei_browser_theme_sunset_1798862060782.jpg';
+
+const LEGACY_WALLPAPER_MAP: Record<string, string> = {
+  '/src/assets/images/osei_browser_theme_bg_1798862039196.jpg': themeFluidBg,
+  '/src/assets/images/osei_browser_theme_nature_1798862050615.jpg': themeForestBg,
+  '/src/assets/images/osei_browser_theme_sunset_1798862060782.jpg': themeSunsetBg,
+};
+
+function resolveWallpaperUrl(raw?: string): string {
+  if (!raw) return '';
+  return LEGACY_WALLPAPER_MAP[raw] ?? raw;
+}
 
 type BrowserOverlay = 'none' | 'ai' | 'tabs' | 'bookmarks' | 'history' | 'downloads' | 'permissions' | 'settings';
 type DeviceFrame = 'full' | 'tablet' | 'phone';
@@ -2184,23 +2198,26 @@ export function BrowserPreview({
                       <div className="flex flex-wrap gap-1.5">
                         {[
                           { name: 'None', url: '' },
-                          { name: 'Fluid Dark', url: '/src/assets/images/osei_browser_theme_bg_1798862039196.jpg' },
-                          { name: 'Emerald Forest', url: '/src/assets/images/osei_browser_theme_nature_1798862050615.jpg' },
-                          { name: 'Sunset Ocean', url: '/src/assets/images/osei_browser_theme_sunset_1798862060782.jpg' },
-                        ].map((item) => (
+                          { name: 'Fluid Dark', url: themeFluidBg },
+                          { name: 'Emerald Forest', url: themeForestBg },
+                          { name: 'Sunset Ocean', url: themeSunsetBg },
+                        ].map((item) => {
+                          const isSelected = resolveWallpaperUrl(settings.customThemeWallpaper) === item.url;
+                          return (
                           <button
                             key={item.name}
                             type="button"
                             onClick={() => onUpdateSettings({ customThemeWallpaper: item.url })}
                             className={`px-2.5 py-1 text-xs rounded-lg border transition-colors cursor-pointer ${
-                              settings.customThemeWallpaper === item.url
+                              isSelected
                                 ? 'bg-blue-700 border-blue-700 text-white'
                                 : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                             }`}
                           >
                             {item.name}
                           </button>
-                        ))}
+                        );
+                        })}
                       </div>
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
                         <span>Upload image</span>
@@ -2505,8 +2522,22 @@ export function BrowserPreview({
             </div>
           ) : isHome ? (
             /* Home Screen */
-            <div className="flex-1 flex flex-col items-center justify-center px-5 py-10">
-              <div className="w-full max-w-2xl space-y-8">
+            <div className="relative flex-1 flex flex-col items-center justify-center px-5 py-10 overflow-hidden">
+              {!isIncognito && resolveWallpaperUrl(settings.customThemeWallpaper) && (
+                <>
+                  <img
+                    src={resolveWallpaperUrl(settings.customThemeWallpaper)}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-white/80 dark:bg-slate-950/75 backdrop-blur-[2px] pointer-events-none"
+                  />
+                </>
+              )}
+              <div className="relative z-10 w-full max-w-2xl space-y-8">
                 <div className="flex flex-col items-center text-center space-y-3">
                   <OseiLogo size={68} incognito={isIncognito} />
                   <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">

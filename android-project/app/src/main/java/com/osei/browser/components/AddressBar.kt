@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GppBad
@@ -63,6 +64,7 @@ fun AddressBar(
     onOpenTabs: () -> Unit,
     onOpenMenu: () -> Unit,
     onSecurityClick: () -> Unit,
+    onOpenAiSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember(tab.id) {
@@ -85,9 +87,9 @@ fun AddressBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     modifier = Modifier
@@ -214,6 +216,17 @@ fun AddressBar(
                     }
                 }
 
+                if (onOpenAiSearch != null) {
+                    IconButton(onClick = onOpenAiSearch, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = "Google AI Mode",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 // Tab count button
                 Surface(
                     onClick = onOpenTabs,
@@ -231,7 +244,7 @@ fun AddressBar(
                     }
                 }
 
-                IconButton(onClick = onOpenMenu, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onOpenMenu, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
                         contentDescription = "Browser menu",

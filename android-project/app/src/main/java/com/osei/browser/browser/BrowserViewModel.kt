@@ -12,6 +12,8 @@ import com.osei.browser.database.HistoryEntity
 import com.osei.browser.database.SitePermissionEntity
 import com.osei.browser.domain.BrowserSettings
 import com.osei.browser.domain.BrowserTab
+import com.osei.browser.domain.GoogleSearchCategory
+import com.osei.browser.domain.GoogleSearchUrlBuilder
 import com.osei.browser.domain.OmniboxSuggestion
 import com.osei.browser.domain.PendingDownloadRequest
 import com.osei.browser.domain.PendingExternalAppRequest
@@ -19,6 +21,7 @@ import com.osei.browser.domain.PendingSitePermissionPrompt
 import com.osei.browser.domain.PendingSslErrorInfo
 import com.osei.browser.domain.QuickShortcut
 import com.osei.browser.domain.SearchEngine
+import com.osei.browser.domain.SearchSourceLink
 import com.osei.browser.domain.SecurityState
 import com.osei.browser.domain.SitePermissionType
 import com.osei.browser.domain.ThemeMode
@@ -257,6 +260,7 @@ class BrowserViewModel(
                         errorDescription = null,
                         sslErrorSummary = null,
                         blockedTrackerCount = 0,
+                        searchSourceLinks = emptyList(),
                         navigationToken = it.navigationToken + 1L,
                         securityState = if (UrlValidator.isHttpsUrl(finalUrl)) {
                             SecurityState.SECURE_HTTPS
@@ -276,6 +280,7 @@ class BrowserViewModel(
                         errorDescription = null,
                         sslErrorSummary = null,
                         blockedTrackerCount = 0,
+                        searchSourceLinks = emptyList(),
                         navigationToken = it.navigationToken + 1L,
                         securityState = SecurityState.SECURE_HTTPS
                     )
@@ -287,6 +292,50 @@ class BrowserViewModel(
             is UrlValidationResult.Invalid -> {
                 statusMessage.value = result.reason
             }
+        }
+    }
+
+    fun submitGoogleCategorySearch(rawQuery: String, category: GoogleSearchCategory) {
+        omniboxQuery.value = ""
+        val activeTab = uiState.value.activeTab ?: return
+        val trimmed = rawQuery.trim()
+        val targetUrl = GoogleSearchUrlBuilder.buildSearchUrl(trimmed, category)
+        val tabTitle = if (trimmed.isNotEmpty()) {
+            "$trimmed · ${category.label}"
+        } else {
+            "Google ${category.label}"
+        }
+        container.tabManager.updateTab(activeTab.id) {
+            it.copy(
+                url = targetUrl,
+                title = tabTitle,
+                isLoading = true,
+                progress = 10,
+                errorDescription = null,
+                sslErrorSummary = null,
+                blockedTrackerCount = 0,
+                searchSourceLinks = emptyList(),
+                navigationToken = it.navigationToken + 1L,
+                securityState = SecurityState.SECURE_HTTPS
+            )
+        }
+    }
+
+    fun switchActiveGoogleCategory(category: GoogleSearchCategory) {
+        val activeTab = uiState.value.activeTab ?: return
+        val currentQuery = GoogleSearchUrlBuilder.extractQueryFromUrl(activeTab.url)
+        submitGoogleCategorySearch(currentQuery, category)
+    }
+
+    fun continueWithStandardGoogleSearch() {
+        val activeTab = uiState.value.activeTab ?: return
+        val currentQuery = GoogleSearchUrlBuilder.extractQueryFromUrl(activeTab.url)
+        submitGoogleCategorySearch(currentQuery, GoogleSearchCategory.ALL)
+    }
+
+    fun updateTabSourceLinks(tabId: String, links: List<SearchSourceLink>) {
+        container.tabManager.updateTab(tabId) {
+            it.copy(searchSourceLinks = links)
         }
     }
 
@@ -336,17 +385,54 @@ class BrowserViewModel(
 
     fun goHome() {
         val activeTab = uiState.value.activeTab ?: return
+        val configuredHomepage = uiState.value.settings.homepageUrl.trim()
+        if (configuredHomepage.isNotBlank() &&
+            configuredHomepage != BrowserTab.HOME_URL &&
+            UrlValidator.isAllowedWebUrl(configuredHomepage)
+        ) {
+            submitAddress(configuredHomepage)
+            return
+        }
         container.tabManager.updateTab(activeTab.id) {
             it.copy(
-                url = uiState.value.settings.homepageUrl,
+                url = BrowserTab.HOME_URL,
                 title = if (it.isIncognito) "Private Tab" else "New Tab",
                 isLoading = false,
                 progress = 0,
                 errorDescription = null,
                 sslErrorSummary = null,
                 blockedTrackerCount = 0,
+                searchSourceLinks = emptyList(),
+                navigationToken = it.navigationToken + 1L,
                 securityState = SecurityState.HOME
             )
+        }
+    }
+
+    fun reloadActiveTab() {
+        val activeTab = uiState.value.activeTab ?: return
+        if (activeTab.isHome || !UrlValidator.isAllowedWebUrl(activeTab.url)) return
+        container.tabManager.updateTab(activeTab.id) {
+            it.copy(
+                isLoading = true,
+                progress = 10,
+                errorDescription = null,
+                sslErrorSummary = null,
+                searchSourceLinks = emptyList(),
+                navigationToken = it.navigationToken + 1L,
+                securityState = if (UrlValidator.isHttpsUrl(activeTab.url)) {
+                    SecurityState.SECURE_HTTPS
+                } else {
+                    SecurityState.INSECURE_HTTP
+                }
+            )
+        }
+    }
+
+    fun clearActiveTabError() {
+        val activeTab = uiState.value.activeTab ?: return
+        container.tabManager.updateTab(activeTab.id) {
+            it.copy(errorDescription = null)
         }
     }
 
@@ -357,7 +443,13 @@ class BrowserViewModel(
 
     fun onWebPageStarted(tabId: String, url: String) {
         container.tabManager.updateTab(tabId) {
-            it.copy(url = url, isLoading = true, errorDescription = null, blockedTrackerCount = 0)
+            it.copy(
+                url = url,
+                isLoading = true,
+                errorDescription = null,
+                blockedTrackerCount = 0,
+                searchSourceLinks = emptyList()
+            )
         }
     }
 
@@ -643,6 +735,18 @@ class BrowserViewModel(
 
     fun setSaveHistory(enabled: Boolean) =
         viewModelScope.launch { container.preferences.setSaveHistory(enabled) }
+
+    fun setAutofillEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.preferences.setAutofillEnabled(enabled) }
+
+    fun setPasskeysEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.preferences.setPasskeysEnabled(enabled) }
+
+    fun setPaymentAutofillEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.preferences.setPaymentAutofillEnabled(enabled) }
+
+    fun setAddressAutofillEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.preferences.setAddressAutofillEnabled(enabled) }
 
     fun clearBrowsingData(
         history: Boolean,
