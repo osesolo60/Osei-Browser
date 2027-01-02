@@ -225,7 +225,7 @@ fun AutofillPasswordsScreen(
                 AutofillOptionCard(
                     icon = Icons.Outlined.Badge,
                     title = AutofillSectionOption.IDENTITY_DOCS.title,
-                    subtitle = "Supported system identity & credential settings",
+                    subtitle = "Checks for an installed digital ID provider",
                     onClick = { activeDialogOption = AutofillSectionOption.IDENTITY_DOCS }
                 )
             }
@@ -438,7 +438,7 @@ fun AutofillPasswordsScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "Osei Browser does not locally store or verify driver's licenses, passports, or government IDs. When supported on your device, identity credentials are managed through Google Wallet or Android system credential providers.",
+                                text = "Osei Browser checks whether Google Wallet is installed. Digital ID availability depends on your country, device, and the organisation that issued your ID. Android Autofill Settings do not provide digital ID support. Osei Browser never creates, verifies, or stores identity documents.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Button(
@@ -456,7 +456,7 @@ fun AutofillPasswordsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Open system ID / credential settings")
+                                Text("Check Google Wallet")
                             }
                         }
                     },
