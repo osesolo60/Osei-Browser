@@ -3,7 +3,6 @@ package com.osei.browser.autofill
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
@@ -31,8 +30,8 @@ object AutofillIntegrationManager {
         "com.google.android.gms.credential.manager.ACTION_OPEN_CREDENTIAL_MANAGER"
     private const val ACTION_GMS_PASSWORD_MANAGER =
         "com.google.android.gms.account.settings.ACTION_PASSWORD_MANAGER"
-    private const val ACTION_CREDENTIAL_PROVIDER_SETTINGS =
-        "android.settings.CREDENTIAL_PROVIDER"
+    private const val ACTION_ANDROID_AUTOFILL_SETTINGS =
+        "android.settings.AUTOFILL_SETTINGS"
 
     fun inspectAutofillStatus(context: Context): AutofillProviderStatus {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -85,13 +84,7 @@ object AutofillIntegrationManager {
                 "Google Password Manager" to Intent(ACTION_GMS_PASSWORD_MANAGER)
                     .setPackage(GMS_PACKAGE)
             )
-            if (Build.VERSION.SDK_INT >= 34) {
-                add(
-                    "Android Passwords & Passkeys" to Intent(ACTION_CREDENTIAL_PROVIDER_SETTINGS).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
-            }
+            add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
         }
 
         launchFirstResolvable(context, candidates)?.let { return it }
@@ -110,11 +103,7 @@ object AutofillIntegrationManager {
                 add("Google Wallet" to intent)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                add(
-                    "Android Autofill Settings" to Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
+                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
             }
         }
 
@@ -131,16 +120,7 @@ object AutofillIntegrationManager {
     fun openContactAutofillSettings(context: Context): AutofillLaunchOutcome {
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                add(
-                    "Android Autofill Settings" to Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
-            }
-            if (Build.VERSION.SDK_INT >= 34) {
-                add(
-                    "Credential & Autofill Settings" to Intent(ACTION_CREDENTIAL_PROVIDER_SETTINGS)
-                )
+                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
             }
             add("Android Privacy Settings" to Intent(Settings.ACTION_PRIVACY_SETTINGS))
         }
@@ -160,10 +140,8 @@ object AutofillIntegrationManager {
             context.packageManager.getLaunchIntentForPackage(GOOGLE_WALLET_PACKAGE)?.let { intent ->
                 add("Google Wallet" to intent)
             }
-            if (Build.VERSION.SDK_INT >= 34) {
-                add(
-                    "Android Credential Providers" to Intent(ACTION_CREDENTIAL_PROVIDER_SETTINGS)
-                )
+            if (Build.VERSION.SDK_INT >= 26) {
+                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
             }
         }
 
@@ -181,11 +159,7 @@ object AutofillIntegrationManager {
                 add("Google Wallet" to intent)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                add(
-                    "Android Autofill Settings" to Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
+                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
             }
         }
 
@@ -200,18 +174,7 @@ object AutofillIntegrationManager {
     fun openSystemAutofillSettings(context: Context): AutofillLaunchOutcome {
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                add(
-                    "Android Autofill Settings" to Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
-            }
-            if (Build.VERSION.SDK_INT >= 34) {
-                add(
-                    "Android Credential Providers" to Intent(ACTION_CREDENTIAL_PROVIDER_SETTINGS).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
+                add("Android Autofill Settings" to Intent(ACTION_ANDROID_AUTOFILL_SETTINGS))
             }
             add("Android Settings" to Intent(Settings.ACTION_SETTINGS))
         }
